@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b12">
+  <title>阿斯瓦隆的碎冠之歌 · Ballad of the Shattered Crown of Asvalon</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600&family=Noto+Serif+SC:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="player.css">
+  <script src="story_data.js" defer></script>
+  <script src="audio.js" defer></script>
+  <script src="portraits.js" defer></script>
+  <script src="engine.js" defer></script>
+</head>
+<body>
+  <div class="film-grain" aria-hidden="true"></div>
+
+  <main id="app">
+    <!-- ==================== 1. FULL-BLEED CINEMA TITLE SCREEN ==================== -->
+    <section id="title-screen" class="screen active" aria-label="标题画面">
+      <div class="title-parallax-wrap" id="title-parallax">
+        <div class="title-bg" style="background-image:url('assets/cover/title_cover.jpg')" aria-hidden="true"></div>
+      </div>
+      <!-- Scrim now anchors on the RIGHT so the 3 protagonists on the LEFT shine unobstructed -->
+      <div class="title-scrim" aria-hidden="true"></div>
+      <canvas id="title-canvas" class="ambient-canvas" aria-hidden="true"></canvas>
+
+      <header class="title-top">
+        <div class="brand-mark">
+          <span class="star-gem" aria-hidden="true"></span>
+          <span class="brand-code">ASVALON · ARK-07 CHRONICLE</span>
+        </div>
+        <div class="title-top-links">
+          <button type="button" class="whisper-link" id="btn-title-bgm">♪ 配乐 · 开</button>
+          <span class="v-sep" aria-hidden="true"></span>
+          <button type="button" class="whisper-link" id="btn-title-settings">系统设置</button>
+        </div>
+      </header>
+
+      <div class="title-stage">
+        <div class="title-composition">
+          <p class="title-kicker">BALLAD OF THE SHATTERED CROWN</p>
+          <h1 class="main-title">阿斯瓦隆的碎冠之歌</h1>
+          <div class="title-hairline" aria-hidden="true"></div>
+          <p class="title-desc">七碑巡礼、黑蚀魔王与天穹之外的真纪元</p>
+
+          <nav class="ethereal-menu" aria-label="主菜单">
+            <button type="button" id="btn-continue" class="menu-item featured" hidden>
+              <span class="menu-gem" aria-hidden="true"></span>
+              <span class="menu-label">继续旅途</span>
+              <span class="menu-meta" id="continue-meta"></span>
+            </button>
+            <button type="button" id="btn-new-game" class="menu-item featured">
+              <span class="menu-gem" aria-hidden="true"></span>
+              <span class="menu-label">启程 · 微风谷之晨</span>
+              <span class="menu-meta">NEW JOURNEY</span>
+            </button>
+
+            <div class="menu-divider" aria-hidden="true"></div>
+
+            <button type="button" id="btn-title-chapters" class="menu-item">
+              <span class="menu-gem" aria-hidden="true"></span>
+              <span class="menu-label">章节编年与路线直达</span>
+              <span class="menu-meta">CHRONICLE</span>
+            </button>
+            <button type="button" id="btn-title-archive" class="menu-item">
+              <span class="menu-gem" aria-hidden="true"></span>
+              <span class="menu-label">星穹档案台 · 追想与究明</span>
+              <span class="menu-meta">STAR CODEX</span>
+            </button>
+            <button type="button" id="btn-title-bonds" class="menu-item">
+              <span class="menu-gem" aria-hidden="true"></span>
+              <span class="menu-label">八女主羁绊星盘</span>
+              <span class="menu-meta">CONSTELLATION</span>
+            </button>
+            <button type="button" id="btn-title-cg" class="menu-item">
+              <span class="menu-gem" aria-hidden="true"></span>
+              <span class="menu-label">记忆画廊与双层分镜</span>
+              <span class="menu-meta">GALLERY</span>
+            </button>
+            <button type="button" id="btn-title-load" class="menu-item">
+              <span class="menu-gem" aria-hidden="true"></span>
+              <span class="menu-label">读取旅途存档</span>
+              <span class="menu-meta">LOAD DATA</span>
+            </button>
+          </nav>
+
+          <label class="roam-toggle" title="开启后可在目录、追想星轨与羁绊星盘无门槛直达全部 96 节与全部结局">
+            <input type="checkbox" id="chk-free-roam" class="sr-only-check">
+            <span class="roam-pill" aria-hidden="true"></span>
+            <span class="roam-label">自由鉴赏模式（无门槛直达全 96 节与结局）</span>
+          </label>
+        </div>
+
+        <aside class="epigraph-rail" aria-hidden="true">
+          <span class="epigraph-line"></span>
+          <p class="epigraph-text">若冠冕崩碎 · 便在永雾之外重逢</p>
+        </aside>
+      </div>
+
+      <footer class="title-bottom">
+        <span>圣历 1402 年 · 阿斯瓦隆七邦星碑巡礼</span>
+        <span id="title-stats-badge">究明 0/36 · 章节 0/96 · 结局 0/14</span>
+      </footer>
+    </section>
+
+    <!-- ==================== 2. CINEMA VISUAL NOVEL STAGE ==================== -->
+    <section id="play-screen" class="screen" aria-label="视觉小说舞台" hidden>
+      <!-- Camera Container: BG + Full-Screen Event CG + Actors + Weather Particles all shake & parallax together -->
+      <div class="camera-rig" id="camera-rig">
+        <div id="bg-layer-a" class="bg-layer active" aria-hidden="true"></div>
+        <div id="bg-layer-b" class="bg-layer" aria-hidden="true"></div>
+        <div class="stage-grade" aria-hidden="true"></div>
+
+        <!-- Standing Character Stage (True Transparent Cutout Painted Sprites!) -->
+        <div class="actor-stage" id="portrait-stage" aria-hidden="true">
+          <div class="actor-slot left" id="slot-left"></div>
+          <div class="actor-slot center" id="slot-center"></div>
+          <div class="actor-slot right" id="slot-right"></div>
+        </div>
+
+        <!-- Full-screen CG Cinema Layer (inside camera-rig & BELOW ambient particles!) -->
+        <div id="cg-stage-layer" class="cg-stage-layer" hidden aria-hidden="true">
+          <div id="cg-stage-img" class="cg-stage-img"></div>
+          <div class="cg-letterbox top"></div>
+          <div class="cg-letterbox bottom"></div>
+        </div>
+
+        <canvas id="stage-canvas" class="ambient-canvas" aria-hidden="true"></canvas>
+      </div>
+
+      <!-- Kinetic Screen FX Layers -->
+      <div id="fx-slash" class="fx-slash" aria-hidden="true"></div>
+      <div id="fx-glitch" class="fx-glitch" aria-hidden="true"></div>
+      <div id="fx-blush" class="fx-blush" aria-hidden="true"></div>
+      <div id="scene-veil" class="scene-veil" aria-hidden="true"></div>
+
+      <!-- Cinematic Chapter Title Card Interstitial -->
+      <div id="chapter-card" class="chapter-card-interstitial" hidden>
+        <div class="cc-inner">
+          <span class="cc-mode" id="cc-mode">巡礼篇 · VOLUME I</span>
+          <div class="cc-line"></div>
+          <h2 class="cc-title" id="cc-title">第01章：风车、铁砧与半枚星铁</h2>
+          <p class="cc-stamp" id="cc-stamp">圣历 1402 年 · 萌芽月初 · 微风谷</p>
+        </div>
+      </div>
+
+      <!-- Whisper Top HUD -->
+      <header class="whisper-hud" id="stage-hud">
+        <div class="hud-identity">
+          <span class="mode-seal" id="hud-mode-badge">巡礼</span>
+          <div class="hud-copy">
+            <div class="hud-line-1">
+              <h2 id="hud-chapter-title">第01章</h2>
+              <span class="hud-progress-tag" id="hud-scene-progress">1 / 40</span>
+            </div>
+            <p class="hud-line-2" id="hud-timeline-loc">圣历 1402 年 · 微风谷</p>
+          </div>
+        </div>
+
+        <div class="hud-nav">
+          <button type="button" class="whisper-link" id="hud-truth-chip" title="打开究明密卷">究明 <em id="hud-truth-val">0</em>/36</button>
+          <span class="v-sep" aria-hidden="true"></span>
+          <button type="button" class="whisper-link" id="hud-bond-chip" title="打开八女主羁绊星盘">同盟 <em id="hud-bond-val">10</em></button>
+          <span class="v-sep" aria-hidden="true"></span>
+          <button type="button" class="whisper-link gold" id="btn-open-codex">✦ 星穹档案台</button>
+          <span class="v-sep" aria-hidden="true"></span>
+          <button type="button" class="whisper-link" id="btn-return-title">主菜单</button>
+        </div>
+      </header>
+
+      <!-- Subtle Top-Left Non-Obstructing CG Notification Ribbon (auto-dismisses) -->
+      <aside id="cg-banner" class="cg-ribbon" hidden>
+        <div class="cg-ribbon-head">
+          <span class="cg-tag" id="cg-banner-id">CG-01</span>
+          <strong id="cg-banner-title"></strong>
+        </div>
+        <p id="cg-banner-quote" class="cg-ribbon-quote"></p>
+        <div class="cg-ribbon-ops">
+          <button type="button" id="btn-cg-open-detail" class="whisper-link gold">双层真相分镜 →</button>
+          <button type="button" id="btn-cg-dismiss" class="whisper-link">收起</button>
+        </div>
+      </aside>
+
+      <!-- Click-to-advance Hit Layer -->
+      <div id="stage-click-zone" class="stage-click-zone" title="点击或按空格/回车继续"></div>
+
+      <!-- Restore UI Floating Trigger -->
+      <button type="button" id="btn-restore-ui" class="restore-ui-btn" hidden>恢复界面（H）</button>
+
+      <!-- Toast Notifications -->
+      <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+      <!-- Interactive Choice Overlay (Light translucent blade bars — keeps actors visible!) -->
+      <section id="choice-overlay" class="choice-overlay" hidden aria-label="宿命抉择">
+        <div class="choice-frame">
+          <p class="choice-eyebrow" id="choice-id-label">CHOICE-01 · 宿命分歧</p>
+          <div class="choice-rule"></div>
+          <h3 class="choice-prompt" id="choice-prompt-text"></h3>
+          <div id="choice-options" class="choice-options"></div>
+        </div>
+      </section>
+
+      <!-- Cinema Gradient Curtain Dialogue Dock (No heavy double-box!) -->
+      <section class="dialogue-dock" id="dialogue-dock" aria-label="对白演出区">
+        <div class="dialogue-ribbon" id="dialogue-box">
+          <div class="filigree-top" aria-hidden="true"></div>
+
+          <div class="dialogue-top-row">
+            <div class="speaker-identity">
+              <div class="face-medallion" id="face-medallion" hidden></div>
+              <div class="speaker-titles">
+                <div class="speaker-name-line">
+                  <span class="speaker-swatch" id="speaker-swatch"></span>
+                  <span class="speaker-name" id="speaker-name">旁白</span>
+                  <span class="speaker-expr-tag" id="speaker-expr-tag" hidden></span>
+                </div>
+                <span class="speaker-role" id="speaker-role"></span>
+              </div>
+            </div>
+
+            <!-- Streamlined Primary Controls + Secondary Hover Drawer -->
+            <nav class="mini-controls" aria-label="快捷操作">
+              <button type="button" id="btn-back" title="回退一句（←）">回退</button>
+              <button type="button" id="btn-backlog" title="对话历史回看">回看</button>
+              <button type="button" id="btn-auto" aria-pressed="false" title="自动阅读">自动</button>
+              <button type="button" id="btn-skip" aria-pressed="false" title="快进阅读（支持仅跳过已读）">快进</button>
+              <button type="button" id="btn-saves" title="12槽存读档与备份">存档</button>
+              <button type="button" id="btn-hide-ui" title="隐藏界面纯画面鉴赏（H）">纯画</button>
+              <span class="ctrl-more-group">
+                <button type="button" id="btn-qsave" title="快速保存（F5）">快存</button>
+                <button type="button" id="btn-qload" title="快速读取（F9）">快读</button>
+                <button type="button" id="btn-prev-ch" title="跳转上一章">上章</button>
+                <button type="button" id="btn-next-ch" title="跳转下一章">下章</button>
+                <button type="button" id="btn-bgm-toggle" title="切换配乐">♪开</button>
+                <button type="button" id="btn-settings" title="系统设置">设置</button>
+              </span>
+            </nav>
+          </div>
+
+          <div class="dialogue-body-wrap" id="dialogue-body-wrap">
+            <div class="dialogue-text" id="dialogue-text" aria-live="polite"></div>
+          </div>
+
+          <div class="dialogue-bottom-row">
+            <span class="progress-constellation" id="progress-constellation"></span>
+            <button type="button" id="btn-next" class="next-caret" aria-label="继续">
+              <span class="caret-diamond" aria-hidden="true">❖</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ==================== 3. STAR CODEX OBSIDIAN-GLASS ARCHIVE ==================== -->
+    <div id="modal-backdrop" class="modal-backdrop" hidden>
+      <div class="modal-shell" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <header class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="star-gem small" aria-hidden="true"></span>
+            <h2 id="modal-title">星穹档案台</h2>
+          </div>
+          <div id="modal-tabs" class="modal-tabs"></div>
+          <button type="button" id="btn-close-modal" class="whisper-link gold">关闭 · ESC</button>
+        </header>
+        <div id="modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- ==================== 4. FULL-BLEED CG LIGHTBOX VIEWER ==================== -->
+    <div id="cg-lightbox" class="cg-lightbox" hidden role="dialog" aria-modal="true" aria-label="CG 大图鉴赏">
+      <div class="cg-lb-stage" id="cg-lb-stage"></div>
+      <div class="cg-lb-bar">
+        <div class="cg-lb-meta">
+          <span class="cg-tag" id="cg-lb-id">CG-01</span>
+          <h3 id="cg-lb-title"></h3>
+          <p id="cg-lb-quote" class="cg-lb-quote"></p>
+          <p id="cg-lb-note" class="cg-lb-note"></p>
+        </div>
+        <div class="cg-lb-actions">
+          <button type="button" id="btn-lb-flip" class="pill-btn">切换二周目真相解读</button>
+          <button type="button" id="btn-lb-jump" class="pill-btn">跳转触发章节</button>
+          <button type="button" id="btn-lb-close" class="pill-btn">关闭鉴赏</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

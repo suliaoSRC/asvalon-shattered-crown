@@ -65,6 +65,13 @@
       return PAINTED_CGS.has(cgId) ? `assets/cg/${cgId}.jpg` : null;
     },
 
+    getSpriteKey(charId, expr) {
+      if (!PAINTED_CAST.has(charId)) return null;
+      const vMap = PAINTED_VARIANTS[charId];
+      if (vMap && expr && vMap[expr]) return `${charId}_${expr}`;
+      return charId;
+    },
+
     getSpriteUrl(charId, expr) {
       if (!PAINTED_CAST.has(charId)) return null;
       const vMap = PAINTED_VARIANTS[charId];
@@ -86,14 +93,24 @@
       });
     },
 
-    renderStageSprite(slotEl, charId, expr) {
+    renderStageSprite(slotEl, charId, expr, isDialogue = false) {
       if (!slotEl) return false;
       const src = this.getSpriteUrl(charId, expr);
       if (!src) {
+        if (window.ASVALON_LIVE2D) window.ASVALON_LIVE2D.unmountSlot(slotEl);
         slotEl.innerHTML = "";
         return false;
       }
       const auraColor = EXPR_AURA_COLORS[expr] || EXPR_AURA_COLORS.neutral;
+      const spriteKey = this.getSpriteKey(charId, expr) || charId;
+
+      // Primary path: Real-Time 2.5D Live2D WebGL/Canvas2D Mesh + Blink + Lip-Sync + Physics!
+      if (window.ASVALON_LIVE2D && window.ASVALON_LIVE2D.enabled && !window.ASVALON_LIVE2D.reduced) {
+        window.ASVALON_LIVE2D.mountActor(slotEl, charId, spriteKey, src, expr || "neutral", auraColor, isDialogue);
+        return true;
+      }
+
+      if (window.ASVALON_LIVE2D) window.ASVALON_LIVE2D.unmountSlot(slotEl);
       const existing = slotEl.querySelector("img.actor-sprite");
       if (existing && existing.dataset.charId === charId) {
         if (existing.getAttribute("src") !== src) {

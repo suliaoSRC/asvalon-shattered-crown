@@ -152,6 +152,7 @@
       showChoiceHints: false,
       skipUnread: false,
       typeSfx: false,
+      live2dOn: true,
     };
   }
 
@@ -325,6 +326,7 @@
       this.skipMode = false;
       this.uiHidden = false;
       this.currentCGInView = null;
+      this.activeSpeakingSlot = null;
       this.reactionQueue = null; // { beats: [], idx: 0, nextChapter: "" }
       this.archiveTruthFlip = {};
       this.cgTruthFlip = {};
@@ -493,6 +495,9 @@
 
     applySettings() {
       document.documentElement.style.setProperty("--text-scale", String(this.settings.textScale || 1));
+      if (window.ASVALON_LIVE2D) {
+        window.ASVALON_LIVE2D.setEnabled(this.settings.live2dOn !== false);
+      }
       const A = window.ASVALON_AUDIO;
       if (!A) return;
       A.setBgmEnabled(this.settings.bgmOn);
@@ -554,7 +559,12 @@
         if (this.uiHidden) { this.setUiHidden(false); return; }
         this.advance();
       };
-      E.clickZone.addEventListener("click", advanceHandler);
+      E.clickZone.addEventListener("click", (ev) => {
+        if (window.ASVALON_LIVE2D && ev && typeof ev.clientX === "number") {
+          window.ASVALON_LIVE2D.tapAtClientPoint(ev.clientX, ev.clientY);
+        }
+        advanceHandler(ev);
+      });
       E.dialogueBox.addEventListener("click", advanceHandler);
       E.btnNext.addEventListener("click", (e) => { e.stopPropagation(); this.advance(); });
 
@@ -922,7 +932,9 @@
       this.state.stageLeft = null;
       this.state.stageCenter = null;
       this.state.stageRight = null;
+      this.activeSpeakingSlot = null;
       for (const slot of [this.el.slotLeft, this.el.slotCenter, this.el.slotRight]) {
+        if (window.ASVALON_LIVE2D) window.ASVALON_LIVE2D.unmountSlot(slot);
         slot.classList.remove("visible", "speaking", "dimmed", "act-smile", "act-blush", "act-combat", "act-sorrow");
         slot.innerHTML = "";
       }
@@ -944,6 +956,8 @@
       }
 
       if (!hasPainted) {
+        this.activeSpeakingSlot = null;
+        if (window.ASVALON_LIVE2D) window.ASVALON_LIVE2D.setSpeakingSlot(null, false);
         for (const s of [this.el.slotLeft, this.el.slotCenter, this.el.slotRight]) {
           if (s.classList.contains("visible")) {
             s.classList.remove("speaking");
@@ -973,11 +987,12 @@
         // Promote solo center actor to Left, place incoming 2nd speaker on Right!
         const prevCenter = this.state.stageCenter;
         this.state.stageCenter = null;
+        if (window.ASVALON_LIVE2D) window.ASVALON_LIVE2D.unmountSlot(this.el.slotCenter);
         this.el.slotCenter.classList.remove("visible", "speaking", "dimmed");
         this.el.slotCenter.innerHTML = "";
 
         this.state.stageLeft = prevCenter;
-        window.ASVALON_PORTRAITS.renderStageSprite(this.el.slotLeft, prevCenter, "neutral");
+        window.ASVALON_PORTRAITS.renderStageSprite(this.el.slotLeft, prevCenter, "neutral", false);
         this.el.slotLeft.classList.add("visible", "dimmed");
         this.el.slotLeft.classList.remove("speaking");
 
@@ -1002,7 +1017,8 @@
         otherSlotEl = this.el.slotLeft;
       }
 
-      window.ASVALON_PORTRAITS.renderStageSprite(activeSlotEl, speakerId, expr);
+      this.activeSpeakingSlot = isDialogue ? activeSlotEl : null;
+      window.ASVALON_PORTRAITS.renderStageSprite(activeSlotEl, speakerId, expr, isDialogue);
       activeSlotEl.classList.add("visible");
       activeSlotEl.classList.toggle("speaking", isDialogue);
       activeSlotEl.classList.toggle("dimmed", !isDialogue);
@@ -1190,17 +1206,23 @@
       if (speed <= 0) {
         this.el.dialogueText.innerHTML = this.decorateInlineTerms(text);
         this.isTyping = false;
+        if (window.ASVALON_LIVE2D) window.ASVALON_LIVE2D.setSpeakingSlot(null, false);
         if (this.skipMode) this.scheduleSkip();
         else if (this.autoMode) this.scheduleAuto();
         return;
       }
       this.isTyping = true;
+      if (window.ASVALON_LIVE2D) window.ASVALON_LIVE2D.setSpeakingSlot(this.activeSpeakingSlot, true);
       this.el.dialogueText.textContent = "";
       let i = 0;
       const step = text.length > 90 ? 2 : 1;
       this.typeTimer = setInterval(() => {
         i += step;
         this.el.dialogueText.textContent = text.slice(0, i);
+        if (window.ASVALON_LIVE2D && this.activeSpeakingSlot) {
+          const chNow = text[Math.min(i - 1, text.length - 1)] || " ";
+          window.ASVALON_LIVE2D.pulseTypingChar(this.activeSpeakingSlot, chNow);
+        }
         if (this.settings.typeSfx && i % 3 === 0) window.ASVALON_AUDIO.sfx("type");
         if (this.el.dialogueBodyWrap) {
           this.el.dialogueBodyWrap.scrollTop = this.el.dialogueBodyWrap.scrollHeight;
@@ -1213,6 +1235,7 @@
       if (this.typeTimer) { clearInterval(this.typeTimer); this.typeTimer = null; }
       this.el.dialogueText.innerHTML = this.decorateInlineTerms(this.fullCurrentText);
       this.isTyping = false;
+      if (window.ASVALON_LIVE2D) window.ASVALON_LIVE2D.setSpeakingSlot(null, false);
       if (this.skipMode) this.scheduleSkip();
       else if (this.autoMode) this.scheduleAuto();
     }
@@ -2044,6 +2067,10 @@
             <input type="checkbox" id="set-type-sfx" ${this.settings.typeSfx ? "checked" : ""}>
           </div>
           <div class="setting-row">
+            <span>Live2D 2.5D 动态立绘（眨眼 / 口型同步 / 物理发丝）</span>
+            <input type="checkbox" id="set-live2d" ${this.settings.live2dOn !== false ? "checked" : ""}>
+          </div>
+          <div class="setting-row">
             <span>自由鉴赏模式（全 96 节与八女主线无门槛直达）</span>
             <input type="checkbox" id="set-free" ${this.meta.freeRoam ? "checked" : ""}>
           </div>
@@ -2057,6 +2084,13 @@
         wrap.querySelector("#set-skip-unread").addEventListener("change", (e) => { this.settings.skipUnread = e.target.checked; this.saveJSON(SETTINGS_KEY, this.settings); });
         wrap.querySelector("#set-hints").addEventListener("change", (e) => { this.settings.showChoiceHints = e.target.checked; this.saveJSON(SETTINGS_KEY, this.settings); });
         wrap.querySelector("#set-type-sfx").addEventListener("change", (e) => { this.settings.typeSfx = e.target.checked; this.saveJSON(SETTINGS_KEY, this.settings); });
+        wrap.querySelector("#set-live2d").addEventListener("change", (e) => {
+          this.settings.live2dOn = e.target.checked;
+          this.saveJSON(SETTINGS_KEY, this.settings);
+          this.applySettings();
+          this.clearPortraits();
+          if (!this.el.playScreen.hidden) this.renderCurrentBeat(true);
+        });
         wrap.querySelector("#set-free").addEventListener("change", (e) => { this.meta.freeRoam = e.target.checked; this.el.chkFreeRoam.checked = e.target.checked; this.saveJSON(META_KEY, this.meta); });
       });
     }

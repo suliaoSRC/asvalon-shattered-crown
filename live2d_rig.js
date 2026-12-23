@@ -1,33 +1,32 @@
 /* ==========================================================================
-   《阿斯瓦隆的碎冠之歌》实时 2.5D Live2D 骨骼网格变形与五官动态引擎 v1.0
-   架构特性：
-   1. 双后端零故障渲染：
-      - 主后端：GPU WebGL 24×36（1,728 枚无缝三角形）实时 2.5D 骨骼网格变形
-      - 离线兜底：若 file:// 下 WebGL 纹理受浏览器同源策略限制，自动无缝切至
-        32 层平滑重叠 Canvas2D 网格切片后端，零报错、60fps 一致观感！
-   2. 标准 Live2D Cubism 参数与二阶弹簧物理：
-      - ParamAngleX / ParamAngleY / ParamAngleZ（2.5D 面部柱面转头视差 + 鼠标注视追踪）
-      - ParamBodyAngleX / ParamBreath（胸腔独立起伏，头部相位滞后，下盘稳定锚定）
-      - ParamHairSwing / ParamClothSwing（发丝与披风二阶弹簧阻尼二次物理摆动）
-      - ParamEyeLOpen / ParamEyeROpen（自动随机眨眼 + 双连眨 + 情绪眼型）
-      - ParamMouthOpenY（绑定对白打字机实时音节口型同步，标点自动停顿闭合）
-      - ParamBlush（精准锚定双眼下方的柔光红晕）+ 点击立绘互动轻点头物理回弹
+   《阿斯瓦隆的碎冠之歌》统一单通像素级 WebGL Live2D 引擎 v2.0（零漂移架构）
+   核心突破：
+   1. 彻底废除分离式 Overlay 画布，将 2.5D 骨骼变形、眨眼、实时口型同步、腮红全部
+      合并进同一个 GPU 片元着色器（Single-Pass Unified UV Space）：
+      无论鼠标如何转头、呼吸或物理晃动，眼睑与嘴唇永远与原画五官 0.00px 绝对锁死！
+   2. 逐角色区分闭口/开口笑原画（openMouthBase）：
+      - 闭口立绘：亚像素级精致横向动漫张口（上唇线 + 珊瑚粉内腔 + 细腻上齿高光）
+      - 开口笑立绘（莉瑟尔/米拉等）：纯 UV 纵向颌部微幅呼吸脉冲，绝不在牙齿上盖黑斑！
+   3. 眨眼严守眼眶开合带（不拖拽刘海眉毛），完整覆盖虹膜至下睫线，零违和感。
+   4. 若本地 file:// 触发浏览器 WebGL 跨域限制，自动切换为纯净无贴纸 Canvas2D 呼吸与
+      发丝物理摆动兜底，绝不出现错位悬浮五官。
    ========================================================================== */
 
 (function () {
   "use strict";
 
-  const COLS = 24;
-  const ROWS = 36;
-  const VERT_COUNT = (COLS + 1) * (ROWS + 1);
-  const INDEX_COUNT = COLS * ROWS * 6;
-
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-  function smoothstep(edge0, edge1, x) {
-    const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  function smoothstep(e0, e1, x) {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
     return t * t * (3 - 2 * t);
   }
   function lerp(a, b, t) { return a + (b - a) * t; }
+
+  function parseRgbVec(rgbStr, fallback) {
+    const m = String(rgbStr || "").match(/\d+/g);
+    if (!m || m.length < 3) return fallback;
+    return [Number(m[0]) / 255, Number(m[1]) / 255, Number(m[2]) / 255];
+  }
 
   const IMG_CACHE = new Map();
   function loadSpriteImage(url, cb) {
@@ -41,17 +40,15 @@
       IMG_CACHE.set(url, im);
       im.src = url;
     }
-    const done = () => {
+    im.addEventListener("load", () => {
       if (im.naturalWidth > 0) cb(im);
-    };
-    im.addEventListener("load", done, { once: true });
+    }, { once: true });
   }
 
-  /* Second-order spring-damper for organic hair/cape/head secondary motion */
   class Spring1D {
-    constructor(stiffness, damping) {
-      this.k = stiffness;
-      this.d = damping;
+    constructor(k, d) {
+      this.k = k;
+      this.d = d;
       this.x = 0;
       this.v = 0;
     }
@@ -64,56 +61,232 @@
     }
   }
 
-  /* Precomputed static UV & triangle index buffers shared by all WebGL rigs */
-  const BASE_UV = new Float32Array(VERT_COUNT * 2);
-  const TRI_INDICES = new Uint16Array(INDEX_COUNT);
-  (function initMeshTopology() {
-    let vi = 0;
-    for (let r = 0; r <= ROWS; r++) {
-      const v = r / ROWS;
-      for (let c = 0; c <= COLS; c++) {
-        BASE_UV[vi++] = c / COLS;
-        BASE_UV[vi++] = v;
-      }
-    }
-    let ii = 0;
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const i0 = r * (COLS + 1) + c;
-        const i1 = i0 + 1;
-        const i2 = i0 + (COLS + 1);
-        const i3 = i2 + 1;
-        TRI_INDICES[ii++] = i0; TRI_INDICES[ii++] = i2; TRI_INDICES[ii++] = i1;
-        TRI_INDICES[ii++] = i1; TRI_INDICES[ii++] = i2; TRI_INDICES[ii++] = i3;
-      }
-    }
-  })();
+  const FULL_QUAD = new Float32Array([
+    -1, -1,  0, 1,
+     1, -1,  1, 1,
+    -1,  1,  0, 0,
+     1,  1,  1, 0,
+  ]);
 
   const VS_SRC = `
     attribute vec2 a_pos;
     attribute vec2 a_uv;
-    varying vec2 v_uv;
+    varying vec2 v_screenUv;
     void main() {
-      v_uv = a_uv;
-      gl_Position = vec4(a_pos.x * 2.0 - 1.0, 1.0 - a_pos.y * 2.0, 0.0, 1.0);
+      v_screenUv = a_uv;
+      gl_Position = vec4(a_pos, 0.0, 1.0);
     }
   `;
 
+  /* Unified Single-Pass Live2D Fragment Shader: 2.5D Deformation + Blink + Lip-Sync + Blush in ONE exact UV space! */
   const FS_SRC = `
-    precision mediump float;
+    precision highp float;
     uniform sampler2D u_tex;
-    uniform float u_moodSaturate;
+    uniform vec2 u_pad;          // (padX, padTop)
+    uniform float u_aspect;      // imgW / imgH
+    uniform float u_time;
+
+    // Live2D Physics & Pose Parameters
+    uniform float u_angleX;
+    uniform float u_angleY;
+    uniform float u_angleZ;
+    uniform float u_bodyX;
+    uniform float u_breath;
+    uniform float u_hairSwing;
+    uniform float u_clothSwing;
+    uniform float u_bounceY;
+    uniform float u_eyeOpen;
+    uniform float u_mouthOpen;
+    uniform float u_blush;
+    uniform vec2 u_gaze;
+
+    // Calibrated Anatomical Landmarks (normalized 0..1)
+    uniform vec2 u_neck;
+    uniform float u_headTop;
+    uniform vec4 u_leftEye;      // cx, cy, w, h
+    uniform vec4 u_rightEye;     // cx, cy, w, h
+    uniform vec3 u_mouth;        // cx, cy, w
+    uniform float u_openMouthBase;
+
+    // Sampled Per-Character Colors
+    uniform vec3 u_skin;
+    uniform vec3 u_skinDark;
+    uniform vec3 u_lash;
+
+    // Expression Grading
+    uniform float u_moodSat;
     uniform float u_moodBright;
     uniform vec3 u_tint;
     uniform float u_tintMix;
-    varying vec2 v_uv;
+
+    varying vec2 v_screenUv;
+
+    float sstep(float e0, float e1, float x) {
+      float t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+      return t * t * (3.0 - 2.0 * t);
+    }
+
+    vec4 applyBlinkOnEye(vec4 col, vec2 uv, vec4 eye, float closeAmt) {
+      float rx = eye.z * 0.56;
+      float ry = eye.w * 0.64;
+      float dx = (uv.x - eye.x) / rx;
+      float dy = (uv.y - eye.y) / ry;
+      float ed = length(vec2(dx, dy));
+      if (ed >= 1.18) return col;
+
+      float arch = (1.0 - dx * dx) * 0.20 * closeAmt;
+      float lidEdge = -0.88 + closeAmt * 1.66 + arch;
+      float topGuard = sstep(-1.05, -0.58, dy);
+      float eyeMask = (1.0 - sstep(0.84, 1.14, ed)) * topGuard;
+
+      vec3 rgb = col.rgb;
+      if (dy < lidEdge) {
+        float lidM = (1.0 - sstep(lidEdge - 0.18, lidEdge + 0.05, dy)) * eyeMask;
+        float crease = sstep(lidEdge - 0.65, lidEdge, dy) * 0.28;
+        vec3 lidCol = mix(u_skin, u_skinDark, crease);
+        rgb = mix(rgb, lidCol, lidM);
+      }
+
+      // Single crisp tapered closed eyelash stroke along lidEdge
+      float distL = abs(dy - lidEdge);
+      float taper = max(0.0, 1.0 - dx * dx * 0.88);
+      if (distL < 0.24 && abs(dx) < 0.96) {
+        float lm = (1.0 - sstep(0.06, 0.23, distL)) * taper * closeAmt * 0.94;
+        rgb = mix(rgb, u_lash, lm);
+      }
+      return vec4(rgb, col.a);
+    }
+
+    vec4 applyGazeGlint(vec4 col, vec2 uv, vec4 eye) {
+      float rx = eye.z * 0.45;
+      float ry = eye.w * 0.48;
+      vec2 p = vec2(uv.x - eye.x, uv.y - eye.y);
+      vec2 glintPos = vec2(-rx * 0.24 + u_gaze.x * rx * 0.22, -ry * 0.22 + u_gaze.y * ry * 0.18);
+      float d = length((p - glintPos) / vec2(rx * 0.16, ry * 0.18));
+      float gl = (1.0 - sstep(0.35, 1.0, d)) * 0.42;
+      return vec4(mix(col.rgb, vec3(1.0), gl), col.a);
+    }
+
     void main() {
-      vec4 c = texture2D(u_tex, v_uv);
-      if (c.a < 0.008) discard;
-      float lum = dot(c.rgb, vec3(0.299, 0.587, 0.114));
-      vec3 rgb = mix(vec3(lum), c.rgb, u_moodSaturate) * u_moodBright;
-      rgb = mix(rgb, rgb * u_tint, u_tintMix);
-      gl_FragColor = vec4(rgb, c.a);
+      // Un-pad canvas UV into sprite UV space
+      float su = v_screenUv.x * (1.0 + u_pad.x * 2.0) - u_pad.x;
+      float sv = v_screenUv.y * (1.0 + u_pad.y) - u_pad.y;
+
+      float nx = u_neck.x;
+      float ny = u_neck.y;
+      float faceY = (u_leftEye.y + u_rightEye.y) * 0.52;
+
+      // Anatomical Zone Masks
+      float headMask = 1.0 - sstep(ny - 0.03, ny + 0.07, sv);
+      float upperBody = 1.0 - sstep(0.62, 0.96, sv);
+      float chestZone = sstep(ny - 0.02, ny + 0.12, sv) * (1.0 - sstep(0.56, 0.82, sv));
+
+      vec2 dFace = vec2((su - nx) / 0.16, (sv - faceY) / 0.11);
+      float faceCore = exp(-dot(dFace, dFace) * 1.32) * headMask;
+
+      float radialX = abs(su - nx);
+      float hairOuter = sstep(0.11, 0.34, radialX) * sstep(u_headTop, ny + 0.12, sv) * (1.0 - sstep(0.68, 0.95, sv));
+      float clothLower = sstep(0.08, 0.38, radialX) * sstep(ny + 0.08, 0.72, sv) * (1.0 - sstep(0.84, 0.99, sv));
+
+      // Inverse Live2D 2.5D Deformation (per-pixel exact!)
+      float u = su;
+      float v = sv;
+
+      // 1. Torso sway & organic chest breathing
+      u -= u_bodyX * 0.018 * upperBody;
+      v += u_breath * 0.008 * upperBody;
+      u -= (su - nx) * u_breath * 0.013 * chestZone;
+      v -= u_bounceY * 0.020 * upperBody;
+
+      // 2. Head roll around neck pivot (ParamAngleZ)
+      float radZ = -u_angleZ * 0.075 * headMask;
+      float cosZ = cos(radZ);
+      float sinZ = sin(radZ);
+      float rx = u - nx;
+      float ry = (v - ny) / u_aspect;
+      u = nx + (rx * cosZ - ry * sinZ);
+      v = ny + (rx * sinZ + ry * cosZ) * u_aspect;
+
+      // 3. 2.5D Cylindrical Face-Turn Parallax
+      u -= u_angleX * (0.010 * headMask + 0.013 * faceCore);
+      v -= u_angleY * (0.007 * headMask + 0.010 * faceCore);
+      float headBreath = sin(u_time * 1.65 - 0.55) * 0.5 + 0.5;
+      v += headBreath * 0.0038 * headMask;
+
+      // 4. Secondary Hair & Cape Spring Physics + gentle breeze
+      float breeze = sin(u_time * 2.1 + sv * 5.2 + su * 3.0) * 0.0042;
+      u -= (u_hairSwing * 0.024 + breeze) * hairOuter;
+      v -= abs(u_hairSwing) * 0.005 * hairOuter;
+      u -= (u_clothSwing * 0.020 + breeze * 0.85) * clothLower;
+
+      if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) discard;
+
+      // 5. Open-smile base characters (Liesel, Mira, etc.): subtle UV jaw modulation on their OWN painted smile!
+      vec2 sampleUv = vec2(u, v);
+      if (u_openMouthBase > 0.5 && u_mouthOpen > 0.02) {
+        float mh = u_mouth.z * 0.40;
+        vec2 dm = vec2((u - u_mouth.x) / (u_mouth.z * 0.72), (v - u_mouth.y) / (mh * 1.45));
+        float d2 = dot(dm, dm);
+        if (d2 < 1.5) {
+          float env = exp(-d2 * 1.4);
+          sampleUv.y = u_mouth.y + (v - u_mouth.y) * (1.0 - 0.28 * u_mouthOpen * env);
+        }
+      }
+
+      vec4 col = texture2D(u_tex, sampleUv);
+      if (col.a < 0.01) discard;
+
+      // 6. Soft Rose Cheek Blush strictly beneath both deformed eyes
+      if (u_blush > 0.02) {
+        vec2 lc = vec2((u - u_leftEye.x) / (u_leftEye.z * 0.88), (v - (u_leftEye.y + u_leftEye.w * 1.05)) / (u_leftEye.w * 0.72));
+        vec2 rc = vec2((u - u_rightEye.x) / (u_rightEye.z * 0.88), (v - (u_rightEye.y + u_rightEye.w * 1.05)) / (u_rightEye.w * 0.72));
+        float bl = (exp(-dot(lc, lc) * 1.6) + exp(-dot(rc, rc) * 1.6)) * 0.26 * u_blush;
+        col.rgb = mix(col.rgb, vec3(0.96, 0.45, 0.56), clamp(bl, 0.0, 0.36));
+      }
+
+      // 7. Zero-Drift Unified Single-Pass Eyelid Blink (or living gaze sparkle when open!)
+      float closeAmt = clamp(1.0 - u_eyeOpen, 0.0, 1.0);
+      if (closeAmt > 0.02) {
+        col = applyBlinkOnEye(col, vec2(u, v), u_leftEye, closeAmt);
+        col = applyBlinkOnEye(col, vec2(u, v), u_rightEye, closeAmt);
+      } else {
+        col = applyGazeGlint(col, vec2(u, v), u_leftEye);
+        col = applyGazeGlint(col, vec2(u, v), u_rightEye);
+      }
+
+      // 8. Zero-Drift Unified Anime Lip-Sync for Closed-Mouth Sprites
+      if (u_openMouthBase < 0.5 && u_mouthOpen > 0.05) {
+        float mrx = u_mouth.z * (0.42 + u_mouthOpen * 0.12);
+        float mry = u_mouth.z * (0.07 + u_mouthOpen * 0.20);
+        float dx = (u - u_mouth.x) / mrx;
+        float dy = (v - u_mouth.y) / mry;
+        float topC = -0.78 + 0.25 * dx * dx;
+        float botC = 1.0 - 0.55 * dx * dx;
+        if (abs(dx) < 1.12 && dy > topC - 0.38 && dy < botC + 0.35) {
+          if (abs(dx) < 0.98 && dy >= topC && dy <= botC) {
+            float ex = 1.0 - sstep(0.75, 0.98, abs(dx));
+            float et = sstep(topC, topC + 0.22, dy);
+            float eb = 1.0 - sstep(botC - 0.25, botC, dy);
+            float inM = ex * et * eb * clamp(u_mouthOpen * 1.4, 0.0, 0.94);
+            float tn = (dy - topC) / max(0.01, botC - topC);
+            vec3 mCol = (tn < 0.26 && u_mouthOpen > 0.42)
+              ? vec3(0.98, 0.94, 0.93)
+              : mix(vec3(0.64, 0.29, 0.33), vec3(0.85, 0.49, 0.52), sstep(0.35, 0.85, tn));
+            col.rgb = mix(col.rgb, mCol, inM);
+          }
+          float distUL = abs(dy - topC);
+          if (abs(dx) < 1.0 && distUL < 0.26) {
+            float ulM = (1.0 - sstep(0.06, 0.25, distUL)) * (1.0 - dx * dx * 0.75) * clamp(u_mouthOpen * 1.3, 0.0, 0.82);
+            col.rgb = mix(col.rgb, u_lash, ulM);
+          }
+        }
+      }
+
+      // 9. Mood Grading
+      float lum = dot(col.rgb, vec3(0.299, 0.587, 0.114));
+      vec3 finalRgb = mix(vec3(lum), col.rgb, u_moodSat) * u_moodBright;
+      finalRgb = mix(finalRgb, finalRgb * u_tint, u_tintMix);
+      gl_FragColor = vec4(finalRgb, col.a);
     }
   `;
 
@@ -128,11 +301,9 @@
       this.img = null;
       this.rig = null;
 
-      // Padding around sprite (7% horizontal, 4% top) so 2.5D sway & hair physics never clip!
-      this.padX = 0.075;
-      this.padTop = 0.045;
+      this.padX = 0.07;
+      this.padTop = 0.04;
 
-      // Live2D Parametric State
       this.time = Math.random() * 12;
       this.angleX = new Spring1D(42, 7.5);
       this.angleY = new Spring1D(42, 7.5);
@@ -142,10 +313,9 @@
       this.clothSpring = new Spring1D(18, 3.2);
       this.bounceY = new Spring1D(75, 8.2);
 
-      // Blink & Lip-Sync & Blush
       this.eyeOpen = 1.0;
       this.blinkCooldown = 1.4 + Math.random() * 2.8;
-      this.blinkPhase = -1; // >=0 while blinking
+      this.blinkPhase = -1;
       this.blinkDouble = false;
       this.mouthTarget = 0;
       this.mouthOpen = 0;
@@ -156,19 +326,15 @@
       this.idleGlanceY = 0;
       this.glanceTimer = 2.5 + Math.random() * 3.0;
 
-      // Rendering canvases
       this.wrapper = null;
-      this.meshCanvas = null;
-      this.overlayCanvas = null;
-      this.overlayCtx = null;
+      this.canvas = null;
       this.useWebGL = true;
       this.gl = null;
       this.glProg = null;
-      this.glPosBuf = null;
       this.glTex = null;
+      this.glU = {};
       this.glDirtyTex = false;
-      this.posArray = new Float32Array(VERT_COUNT * 2);
-      this.canvas2dCtx = null;
+      this.ctx2d = null;
     }
 
     buildDOM(charId, expr, auraColor) {
@@ -177,25 +343,21 @@
           <div class="actor-aura"></div>
           <div class="live2d-stage-box">
             <canvas class="live2d-mesh-canvas" aria-hidden="true"></canvas>
-            <canvas class="live2d-overlay-canvas" aria-hidden="true"></canvas>
           </div>
         </div>
       `;
       this.wrapper = this.slotEl.querySelector(".live2d-stage-box");
-      this.meshCanvas = this.slotEl.querySelector(".live2d-mesh-canvas");
-      this.overlayCanvas = this.slotEl.querySelector(".live2d-overlay-canvas");
-      this.overlayCtx = this.overlayCanvas ? this.overlayCanvas.getContext("2d") : null;
+      this.canvas = this.slotEl.querySelector(".live2d-mesh-canvas");
       this.initWebGL();
     }
 
     initWebGL() {
-      if (!this.meshCanvas) { this.useWebGL = false; return; }
+      if (!this.canvas) { this.useWebGL = false; return; }
       try {
-        const gl = this.meshCanvas.getContext("webgl", {
+        const gl = this.canvas.getContext("webgl", {
           alpha: true,
           premultipliedAlpha: false,
           antialias: true,
-          preserveDrawingBuffer: false,
         });
         if (!gl) { this.fallbackToCanvas2D(); return; }
 
@@ -203,7 +365,10 @@
           const sh = gl.createShader(type);
           gl.shaderSource(sh, src);
           gl.compileShader(sh);
-          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) return null;
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+            console.warn("Live2D shader compile error:", gl.getShaderInfoLog(sh));
+            return null;
+          }
           return sh;
         };
         const vs = compile(gl.VERTEX_SHADER, VS_SRC);
@@ -217,23 +382,16 @@
         if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { this.fallbackToCanvas2D(); return; }
 
         gl.useProgram(prog);
-        const uvBuf = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, BASE_UV, gl.STATIC_DRAW);
-        const aUv = gl.getAttribLocation(prog, "a_uv");
-        gl.enableVertexAttribArray(aUv);
-        gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, FULL_QUAD, gl.STATIC_DRAW);
 
-        const posBuf = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, this.posArray, gl.DYNAMIC_DRAW);
         const aPos = gl.getAttribLocation(prog, "a_pos");
+        const aUv = gl.getAttribLocation(prog, "a_uv");
         gl.enableVertexAttribArray(aPos);
-        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-
-        const idxBuf = gl.createBuffer();
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, TRI_INDICES, gl.STATIC_DRAW);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0);
+        gl.enableVertexAttribArray(aUv);
+        gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8);
 
         const tex = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -245,9 +403,18 @@
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
+        const uNames = [
+          "u_pad", "u_aspect", "u_time", "u_angleX", "u_angleY", "u_angleZ",
+          "u_bodyX", "u_breath", "u_hairSwing", "u_clothSwing", "u_bounceY",
+          "u_eyeOpen", "u_mouthOpen", "u_blush", "u_gaze",
+          "u_neck", "u_headTop", "u_leftEye", "u_rightEye", "u_mouth", "u_openMouthBase",
+          "u_skin", "u_skinDark", "u_lash", "u_moodSat", "u_moodBright", "u_tint", "u_tintMix",
+        ];
+        this.glU = {};
+        for (const n of uNames) this.glU[n] = gl.getUniformLocation(prog, n);
+
         this.gl = gl;
         this.glProg = prog;
-        this.glPosBuf = posBuf;
         this.glTex = tex;
         this.useWebGL = true;
       } catch (_) {
@@ -258,19 +425,18 @@
     fallbackToCanvas2D() {
       this.useWebGL = false;
       this.gl = null;
-      if (this.meshCanvas && this.meshCanvas.parentNode) {
-        // Replace canvas element so a fresh 2D context can be created (cannot get 2d on a webgl canvas)
+      if (this.canvas && this.canvas.parentNode) {
         const fresh = document.createElement("canvas");
         fresh.className = "live2d-mesh-canvas";
         fresh.setAttribute("aria-hidden", "true");
-        this.meshCanvas.parentNode.replaceChild(fresh, this.meshCanvas);
-        this.meshCanvas = fresh;
-        this.canvas2dCtx = fresh.getContext("2d");
+        this.canvas.parentNode.replaceChild(fresh, this.canvas);
+        this.canvas = fresh;
+        this.ctx2d = fresh.getContext("2d");
       }
     }
 
     syncCanvasSize() {
-      if (!this.img || !this.meshCanvas || !this.overlayCanvas) return;
+      if (!this.img || !this.canvas) return;
       const aspect = (this.img.naturalWidth * (1 + this.padX * 2)) / (this.img.naturalHeight * (1 + this.padTop));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const cssH = Math.max(420, this.slotEl.clientHeight || 720);
@@ -282,11 +448,9 @@
         this.wrapper.style.width = `${cssW}px`;
         this.wrapper.style.height = `${cssH}px`;
       }
-      if (this.meshCanvas.width !== pxW || this.meshCanvas.height !== pxH) {
-        this.meshCanvas.width = pxW;
-        this.meshCanvas.height = pxH;
-        this.overlayCanvas.width = pxW;
-        this.overlayCanvas.height = pxH;
+      if (this.canvas.width !== pxW || this.canvas.height !== pxH) {
+        this.canvas.width = pxW;
+        this.canvas.height = pxH;
       }
     }
 
@@ -297,9 +461,8 @@
       this.spriteKey = spriteKey;
       this.expr = expr || "neutral";
 
-      if (!this.meshCanvas || charChanged) {
+      if (!this.canvas || charChanged) {
         this.buildDOM(charId, expr, auraColor);
-        // Fresh entrance physics bounce!
         this.bounceY.impulse(-0.18);
         this.hairSpring.impulse(0.28);
         this.angleZ.impulse(0.14);
@@ -312,7 +475,7 @@
       }
 
       const rigs = window.ASVALON_LIVE2D_RIGS || {};
-      this.rig = rigs[spriteKey] || rigs[charId] || {
+      const r = rigs[spriteKey] || rigs[charId] || {
         neck: [0.5, 0.27],
         headTop: 0.05,
         leftEye: [0.45, 0.18, 0.05, 0.022],
@@ -321,8 +484,13 @@
         skin: "rgb(230,200,180)",
         skinDark: "rgb(192,158,140)",
         lash: "rgb(42,30,32)",
-        lip: "rgb(190,94,90)",
+        openMouthBase: false,
       };
+      this.rig = Object.assign({}, r, {
+        skinVec: parseRgbVec(r.skin, [0.90, 0.78, 0.70]),
+        skinDarkVec: parseRgbVec(r.skinDark, [0.76, 0.62, 0.55]),
+        lashVec: parseRgbVec(r.lash, [0.16, 0.11, 0.12]),
+      });
 
       if (srcChanged) {
         this.src = src;
@@ -337,35 +505,34 @@
 
     triggerEmotionImpulse(expr) {
       if (expr === "smile") {
-        this.bounceY.impulse(-0.22);
-        this.angleZ.impulse(0.32);
-        this.hairSpring.impulse(0.35);
+        this.bounceY.impulse(-0.20);
+        this.angleZ.impulse(0.30);
+        this.hairSpring.impulse(0.32);
       } else if (expr === "blush") {
-        this.angleZ.impulse(-0.36);
-        this.angleY.impulse(0.24);
-        this.hairSpring.impulse(-0.26);
+        this.angleZ.impulse(-0.34);
+        this.angleY.impulse(0.22);
+        this.hairSpring.impulse(-0.25);
       } else if (expr === "combat") {
-        this.bounceY.impulse(-0.28);
-        this.bodyX.impulse(0.35);
-        this.hairSpring.impulse(-0.52);
-        this.clothSpring.impulse(-0.48);
+        this.bounceY.impulse(-0.26);
+        this.bodyX.impulse(0.32);
+        this.hairSpring.impulse(-0.48);
+        this.clothSpring.impulse(-0.44);
       } else if (expr === "sorrow") {
-        this.angleY.impulse(0.38);
-        this.bounceY.impulse(0.14);
+        this.angleY.impulse(0.34);
+        this.bounceY.impulse(0.12);
       } else if (expr === "secret_truth") {
-        this.hairSpring.impulse(0.42);
-        this.clothSpring.impulse(0.38);
+        this.hairSpring.impulse(0.38);
+        this.clothSpring.impulse(0.34);
       }
     }
 
     triggerTap(normX) {
       const dir = normX >= 0 ? 1 : -1;
-      this.bounceY.impulse(-0.20);
-      this.angleZ.impulse(dir * 0.42);
-      this.angleX.impulse(-dir * 0.35);
-      this.hairSpring.impulse(dir * 0.55);
-      this.clothSpring.impulse(dir * 0.38);
-      // Friendly quick blink on tap
+      this.bounceY.impulse(-0.18);
+      this.angleZ.impulse(dir * 0.38);
+      this.angleX.impulse(-dir * 0.30);
+      this.hairSpring.impulse(dir * 0.50);
+      this.clothSpring.impulse(dir * 0.35);
       if (this.blinkPhase < 0) this.blinkPhase = 0;
     }
 
@@ -376,113 +543,36 @@
 
     pulseSpeech(charCode) {
       if (!this.isSpeaking) return;
-      // Punctuation pauses close mouth naturally!
       if ("，。、；：！？…—·（）“”\"' ".includes(charCode)) {
         this.mouthTarget = 0.04;
       } else {
-        // Organic vowel opening variation (0.38 .. 0.96)
         const h = (charCode.charCodeAt(0) * 37) % 100;
-        this.mouthTarget = 0.38 + (h / 100) * 0.58;
-        this.angleY.impulse(-0.045); // subtle speech cadence micro-nod
+        this.mouthTarget = 0.42 + (h / 100) * 0.56;
+        this.angleY.impulse(-0.04);
       }
-    }
-
-    /* Core Live2D 2.5D Anatomical Mesh Deformation mapping (u,v in 0..1) -> canvas (x,y in 0..1) */
-    deformPoint(u, v) {
-      const rig = this.rig;
-      const nx = rig.neck[0];
-      const ny = rig.neck[1];
-      const faceY = (rig.leftEye[1] + rig.rightEye[1]) * 0.52;
-
-      const ax = this.angleX.x;       // -1..1 head yaw
-      const ay = this.angleY.x;       // -1..1 head pitch
-      const az = this.angleZ.x;       // -1..1 head roll
-      const bx = this.bodyX.x;        // -1..1 torso sway
-      const breath = Math.sin(this.time * 1.65) * 0.5 + 0.5;
-      const hairSw = this.hairSpring.x;
-      const clothSw = this.clothSpring.x;
-      const bounce = this.bounceY.x;
-
-      // Zone masks
-      const headMask = 1.0 - smoothstep(ny - 0.03, ny + 0.07, v); // 1 above neck, 0 below
-      const upperBody = 1.0 - smoothstep(0.60, 0.94, v);          // fades cleanly to 0 at bottom anchor
-      const chestZone = smoothstep(ny - 0.02, ny + 0.12, v) * (1.0 - smoothstep(0.56, 0.80, v));
-
-      // Face proximity for genuine 2.5D cylindrical face-turn parallax!
-      const dxF = (u - nx) / 0.16;
-      const dyF = (v - faceY) / 0.11;
-      const faceCore = Math.exp(-(dxF * dxF + dyF * dyF) * 1.35) * headMask;
-
-      // Outer flowing hair & cloak edges for secondary spring physics
-      const radialX = Math.abs(u - nx);
-      const hairOuter = smoothstep(0.11, 0.34, radialX) * smoothstep(rig.headTop, ny + 0.12, v) * (1.0 - smoothstep(0.68, 0.95, v));
-      const clothLower = smoothstep(0.08, 0.38, radialX) * smoothstep(ny + 0.08, 0.72, v) * (1.0 - smoothstep(0.84, 0.99, v));
-
-      let du = 0;
-      let dv = 0;
-
-      // 1. Torso gentle sway + organic ribcage breathing
-      du += bx * 0.020 * upperBody;
-      dv += -breath * 0.0085 * upperBody;
-      du += (u - nx) * breath * 0.014 * chestZone; // chest gently expands outward on inhale!
-      dv += bounce * 0.022 * upperBody;
-
-      // 2. Head roll around neck pivot (ParamAngleZ)
-      const radZ = az * 0.085 * headMask;
-      if (Math.abs(radZ) > 0.0001) {
-        const rx = u - nx;
-        const ry = (v - ny) * (this.img ? this.img.naturalHeight / this.img.naturalWidth : 1.5);
-        const cosZ = Math.cos(radZ);
-        const sinZ = Math.sin(radZ);
-        const aspect = this.img ? this.img.naturalWidth / this.img.naturalHeight : 0.65;
-        du += (rx * (cosZ - 1) - ry * sinZ * aspect);
-        dv += ((rx / aspect) * sinZ + (v - ny) * (cosZ - 1));
-      }
-
-      // 3. 2.5D Cylindrical Head Turn Parallax (center of face slides across head silhouette!)
-      du += ax * (0.011 * headMask + 0.015 * faceCore);
-      dv += ay * (0.008 * headMask + 0.012 * faceCore);
-      // Subtle head breath phase-lag bob
-      const headBreath = Math.sin(this.time * 1.65 - 0.55) * 0.5 + 0.5;
-      dv += -headBreath * 0.004 * headMask;
-
-      // 4. Secondary Hair & Cape Spring Physics + subtle breeze ripple
-      const breeze = Math.sin(this.time * 2.1 + v * 5.2 + u * 3.0) * 0.0045;
-      du += (hairSw * 0.026 + breeze) * hairOuter;
-      dv += Math.abs(hairSw) * 0.006 * hairOuter;
-      du += (clothSw * 0.022 + breeze * 0.85) * clothLower;
-
-      // Map sprite UV (0..1) into padded canvas coordinate space
-      const cx = (this.padX + u + du) / (1 + this.padX * 2);
-      const cy = (this.padTop + v + dv) / (1 + this.padTop);
-      return [cx, cy];
     }
 
     update(dt, mouseX, mouseY, isActiveSpeaking) {
       this.time += dt;
 
-      // Autonomous gentle idle eye-glances when mouse isn't dominating
       this.glanceTimer -= dt;
       if (this.glanceTimer <= 0) {
         this.glanceTimer = 2.6 + Math.random() * 3.8;
-        this.idleGlanceX = (Math.random() - 0.5) * 0.45;
-        this.idleGlanceY = (Math.random() - 0.5) * 0.25;
+        this.idleGlanceX = (Math.random() - 0.5) * 0.42;
+        this.idleGlanceY = (Math.random() - 0.5) * 0.22;
       }
 
-      // Expression baseline posture targets
-      let exprAngleY = 0;
-      let exprAngleZ = 0;
-      let targetBlush = 0;
-      if (this.expr === "sorrow") { exprAngleY = 0.34; exprAngleZ = -0.18; }
-      else if (this.expr === "blush") { exprAngleY = 0.14; exprAngleZ = -0.22; targetBlush = 0.85; }
-      else if (this.expr === "smile") { exprAngleY = -0.10; exprAngleZ = 0.14; targetBlush = 0.28; }
-      else if (this.expr === "combat") { exprAngleY = -0.12; exprAngleZ = -0.12; }
+      let exprAngleY = 0, exprAngleZ = 0, targetBlush = 0;
+      if (this.expr === "sorrow") { exprAngleY = 0.32; exprAngleZ = -0.16; }
+      else if (this.expr === "blush") { exprAngleY = 0.14; exprAngleZ = -0.20; targetBlush = 0.85; }
+      else if (this.expr === "smile") { exprAngleY = -0.09; exprAngleZ = 0.12; targetBlush = 0.24; }
+      else if (this.expr === "combat") { exprAngleY = -0.10; exprAngleZ = -0.10; }
 
-      const trackWeight = isActiveSpeaking ? 0.72 : 0.38;
-      const targetAX = clamp(mouseX * trackWeight + this.idleGlanceX * 0.4 + Math.sin(this.time * 0.65) * 0.12, -1, 1);
-      const targetAY = clamp(mouseY * trackWeight * 0.75 + exprAngleY + this.idleGlanceY * 0.35 + Math.cos(this.time * 0.52) * 0.08, -1, 1);
-      const targetAZ = clamp(mouseX * 0.28 + exprAngleZ + Math.sin(this.time * 0.78) * 0.14, -1, 1);
-      const targetBX = clamp(mouseX * 0.26 + Math.sin(this.time * 0.58) * 0.18, -1, 1);
+      const trackWeight = isActiveSpeaking ? 0.68 : 0.36;
+      const targetAX = clamp(mouseX * trackWeight + this.idleGlanceX * 0.38 + Math.sin(this.time * 0.65) * 0.12, -1, 1);
+      const targetAY = clamp(mouseY * trackWeight * 0.7 + exprAngleY + this.idleGlanceY * 0.32 + Math.cos(this.time * 0.52) * 0.08, -1, 1);
+      const targetAZ = clamp(mouseX * 0.24 + exprAngleZ + Math.sin(this.time * 0.78) * 0.13, -1, 1);
+      const targetBX = clamp(mouseX * 0.24 + Math.sin(this.time * 0.58) * 0.16, -1, 1);
 
       const prevAX = this.angleX.x;
       const prevBX = this.bodyX.x;
@@ -492,22 +582,18 @@
       this.bodyX.step(targetBX, dt);
       this.bounceY.step(0, dt);
 
-      // Drive hair & cloak springs with inertial lag from head & body motion!
       const headVel = (this.angleX.x - prevAX) / Math.max(0.004, dt);
       const bodyVel = (this.bodyX.x - prevBX) / Math.max(0.004, dt);
-      this.hairSpring.step(-headVel * 0.16 - this.angleZ.x * 0.45 + Math.sin(this.time * 1.15) * 0.12, dt);
-      this.clothSpring.step(-bodyVel * 0.18 - this.bodyX.x * 0.35 + Math.sin(this.time * 0.92 + 0.8) * 0.14, dt);
+      this.hairSpring.step(-headVel * 0.15 - this.angleZ.x * 0.42 + Math.sin(this.time * 1.15) * 0.12, dt);
+      this.clothSpring.step(-bodyVel * 0.16 - this.bodyX.x * 0.32 + Math.sin(this.time * 0.92 + 0.8) * 0.14, dt);
 
-      // Eye Gaze smooth follow
       this.gazeX = lerp(this.gazeX, targetAX, Math.min(1, dt * 8));
       this.gazeY = lerp(this.gazeY, targetAY, Math.min(1, dt * 8));
 
-      // Natural Blink State Machine (with occasional double-blink!)
+      // Natural Blink State Machine
       if (this.blinkPhase >= 0) {
         this.blinkPhase += dt;
-        const closeDur = 0.068;
-        const holdDur = 0.032;
-        const openDur = 0.125;
+        const closeDur = 0.068, holdDur = 0.032, openDur = 0.125;
         const total = closeDur + holdDur + openDur;
         if (this.blinkPhase < closeDur) {
           this.eyeOpen = 1 - smoothstep(0, closeDur, this.blinkPhase);
@@ -519,7 +605,7 @@
           this.eyeOpen = 1;
           if (this.blinkDouble) {
             this.blinkDouble = false;
-            this.blinkPhase = 0; // immediate crisp 2nd blink!
+            this.blinkPhase = 0;
           } else {
             this.blinkPhase = -1;
             this.blinkCooldown = 2.4 + Math.random() * 3.4;
@@ -531,16 +617,13 @@
           this.blinkPhase = 0;
           this.blinkDouble = Math.random() < 0.18;
         }
-        const restOpen = this.expr === "sorrow" ? 0.88 : 1.0;
-        this.eyeOpen = lerp(this.eyeOpen, restOpen, Math.min(1, dt * 10));
+        this.eyeOpen = lerp(this.eyeOpen, 1.0, Math.min(1, dt * 10));
       }
 
-      // Speech Lip-Sync smooth envelope
       if (!this.isSpeaking) {
         this.mouthTarget = 0;
       } else {
-        // Gentle decay between typing ticks so mouth moves rhythmically
-        this.mouthTarget = Math.max(0, this.mouthTarget - dt * 2.2);
+        this.mouthTarget = Math.max(0, this.mouthTarget - dt * 2.1);
       }
       this.mouthOpen = lerp(this.mouthOpen, this.mouthTarget, Math.min(1, dt * 22));
       this.blushAlpha = lerp(this.blushAlpha, targetBlush, Math.min(1, dt * 4.5));
@@ -549,13 +632,11 @@
     render() {
       if (!this.img || !this.img.complete || this.img.naturalWidth === 0 || !this.rig) return;
       this.syncCanvasSize();
-
       if (this.useWebGL && this.gl) {
         this.renderWebGL();
       } else {
-        this.renderCanvas2DSlices();
+        this.renderCleanCanvas2D();
       }
-      this.renderFacialOverlay();
     }
 
     renderWebGL() {
@@ -566,224 +647,107 @@
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.img);
           this.glDirtyTex = false;
         } catch (_) {
-          // Expected on local file:// in Chromium (tainted image) -> seamless Canvas2D Live2D fallback!
+          // Local file:// SecurityError -> switch cleanly to sticker-free Canvas2D breathing & sway!
           this.fallbackToCanvas2D();
-          this.renderCanvas2DSlices();
+          this.renderCleanCanvas2D();
           return;
         }
       }
 
-      // Update deformed vertex positions
-      let pi = 0;
-      for (let r = 0; r <= ROWS; r++) {
-        const v = r / ROWS;
-        for (let c = 0; c <= COLS; c++) {
-          const u = c / COLS;
-          const pt = this.deformPoint(u, v);
-          this.posArray[pi++] = pt[0];
-          this.posArray[pi++] = pt[1];
-        }
-      }
+      const U = this.glU;
+      const rig = this.rig;
+      const breath = Math.sin(this.time * 1.65) * 0.5 + 0.5;
 
-      gl.viewport(0, 0, this.meshCanvas.width, this.meshCanvas.height);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(this.glProg);
 
-      // Subtle expression color grading in fragment shader
-      let sat = 1.0, bright = 1.0, tint = [1.0, 1.0, 1.0], tintMix = 0.0;
+      gl.uniform2f(U.u_pad, this.padX, this.padTop);
+      gl.uniform1f(U.u_aspect, this.img.naturalWidth / Math.max(1, this.img.naturalHeight));
+      gl.uniform1f(U.u_time, this.time);
+      gl.uniform1f(U.u_angleX, this.angleX.x);
+      gl.uniform1f(U.u_angleY, this.angleY.x);
+      gl.uniform1f(U.u_angleZ, this.angleZ.x);
+      gl.uniform1f(U.u_bodyX, this.bodyX.x);
+      gl.uniform1f(U.u_breath, breath);
+      gl.uniform1f(U.u_hairSwing, this.hairSpring.x);
+      gl.uniform1f(U.u_clothSwing, this.clothSpring.x);
+      gl.uniform1f(U.u_bounceY, this.bounceY.x);
+      gl.uniform1f(U.u_eyeOpen, this.eyeOpen);
+      gl.uniform1f(U.u_mouthOpen, this.mouthOpen);
+      gl.uniform1f(U.u_blush, this.blushAlpha);
+      gl.uniform2f(U.u_gaze, this.gazeX, this.gazeY);
+
+      gl.uniform2f(U.u_neck, rig.neck[0], rig.neck[1]);
+      gl.uniform1f(U.u_headTop, rig.headTop || 0.05);
+      gl.uniform4f(U.u_leftEye, rig.leftEye[0], rig.leftEye[1], rig.leftEye[2], rig.leftEye[3]);
+      gl.uniform4f(U.u_rightEye, rig.rightEye[0], rig.rightEye[1], rig.rightEye[2], rig.rightEye[3]);
+      gl.uniform3f(U.u_mouth, rig.mouth[0], rig.mouth[1], rig.mouth[2]);
+      gl.uniform1f(U.u_openMouthBase, rig.openMouthBase ? 1.0 : 0.0);
+
+      gl.uniform3fv(U.u_skin, rig.skinVec);
+      gl.uniform3fv(U.u_skinDark, rig.skinDarkVec);
+      gl.uniform3fv(U.u_lash, rig.lashVec);
+
+      let sat = 1.0, bright = 1.0, tint = [1, 1, 1], tintMix = 0.0;
       if (this.expr === "sorrow") { sat = 0.84; bright = 0.94; tint = [0.88, 0.94, 1.05]; tintMix = 0.22; }
       else if (this.expr === "combat") { sat = 1.08; bright = 1.03; }
-      else if (this.expr === "blush") { sat = 1.05; bright = 1.02; tint = [1.06, 0.97, 0.99]; tintMix = 0.16; }
+      else if (this.expr === "blush") { sat = 1.05; bright = 1.02; tint = [1.06, 0.97, 0.99]; tintMix = 0.14; }
       else if (this.expr === "secret_truth") { sat = 1.04; bright = 1.04; tint = [0.88, 1.02, 1.12]; tintMix = 0.22; }
 
-      gl.uniform1f(gl.getUniformLocation(this.glProg, "u_moodSaturate"), sat);
-      gl.uniform1f(gl.getUniformLocation(this.glProg, "u_moodBright"), bright);
-      gl.uniform3fv(gl.getUniformLocation(this.glProg, "u_tint"), tint);
-      gl.uniform1f(gl.getUniformLocation(this.glProg, "u_tintMix"), tintMix);
+      gl.uniform1f(U.u_moodSat, sat);
+      gl.uniform1f(U.u_moodBright, bright);
+      gl.uniform3fv(U.u_tint, tint);
+      gl.uniform1f(U.u_tintMix, tintMix);
 
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.glPosBuf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.posArray);
       gl.bindTexture(gl.TEXTURE_2D, this.glTex);
-      gl.drawElements(gl.TRIANGLES, INDEX_COUNT, gl.UNSIGNED_SHORT, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
-    /* Zero-seam 32-band overlapping Live2D skeletal renderer for local file:// offline play */
-    renderCanvas2DSlices() {
-      const ctx = this.canvas2dCtx;
+    /* Clean sticker-free Canvas2D skeletal breathing & sway fallback for local file:// play */
+    renderCleanCanvas2D() {
+      const ctx = this.ctx2d;
       if (!ctx) return;
-      const cw = this.meshCanvas.width;
-      const ch = this.meshCanvas.height;
+      const cw = this.canvas.width;
+      const ch = this.canvas.height;
       const iw = this.img.naturalWidth;
       const ih = this.img.naturalHeight;
       ctx.clearRect(0, 0, cw, ch);
 
-      const bands = 32;
+      const breath = Math.sin(this.time * 1.65) * 0.5 + 0.5;
+      const ny = this.rig.neck[1];
+      const baseW = cw / (1 + this.padX * 2);
+      const baseH = ch / (1 + this.padTop);
+      const ox = this.padX * baseW;
+      const oy = this.padTop * baseH;
+
+      const bands = 36;
       for (let i = 0; i < bands; i++) {
         const v0 = i / bands;
         const v1 = (i + 1) / bands;
         const vm = (v0 + v1) * 0.5;
-        const leftPt = this.deformPoint(0.0, vm);
-        const rightPt = this.deformPoint(1.0, vm);
-        const topPt = this.deformPoint(0.5, v0);
-        const botPt = this.deformPoint(0.5, v1);
+        const headMask = 1.0 - smoothstep(ny - 0.03, ny + 0.07, vm);
+        const upperBody = 1.0 - smoothstep(0.62, 0.96, vm);
+        const chestZone = smoothstep(ny - 0.02, ny + 0.12, vm) * (1.0 - smoothstep(0.56, 0.82, vm));
 
-        const dx = leftPt[0] * cw;
-        const dw = Math.max(1, (rightPt[0] - leftPt[0]) * cw);
-        const dy = topPt[1] * ch;
-        const dh = Math.max(1, (botPt[1] - topPt[1]) * ch) + 1.4; // +1.4px overlap eliminates seams!
+        const shiftX = (this.bodyX.x * 0.018 * upperBody + this.angleX.x * 0.012 * headMask + this.clothSpring.x * 0.008 * upperBody) * baseW;
+        const shiftY = (-breath * 0.008 * upperBody + this.bounceY.x * 0.020 * upperBody) * baseH;
+        const expandW = baseW * (1.0 + breath * 0.012 * chestZone);
+        const dx = ox + shiftX - (expandW - baseW) * 0.5;
+        const dy = oy + v0 * baseH + shiftY;
+        const dh = (v1 - v0) * baseH + 1.5;
 
         const sy = Math.floor(v0 * ih);
         const sh = Math.max(1, Math.ceil((v1 - v0) * ih) + 1);
-        ctx.drawImage(this.img, 0, sy, iw, Math.min(sh, ih - sy), dx, dy, dw, dh);
-      }
-    }
-
-    /* Sub-pixel synced Live2D Facial Overlay: Eye Blink + Gaze Glint + Cheek Blush + Real Lip-Sync */
-    renderFacialOverlay() {
-      const ctx = this.overlayCtx;
-      if (!ctx || !this.rig) return;
-      const cw = this.overlayCanvas.width;
-      const ch = this.overlayCanvas.height;
-      ctx.clearRect(0, 0, cw, ch);
-
-      const rig = this.rig;
-      const scaleW = cw / (1 + this.padX * 2);
-      const scaleH = ch / (1 + this.padTop);
-      const headRot = this.angleZ.x * 0.085;
-
-      // 1. Soft Rose Cheek Blush beneath both eyes
-      if (this.blushAlpha > 0.02) {
-        for (const ek of ["leftEye", "rightEye"]) {
-          const [eu, ev, ew, eh] = rig[ek];
-          const [cx, cy] = this.deformPoint(eu, ev + eh * 1.15);
-          const rx = ew * scaleW * 0.95;
-          const ry = eh * scaleH * 0.72;
-          ctx.save();
-          ctx.translate(cx * cw, cy * ch);
-          ctx.rotate(headRot);
-          const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-          grad.addColorStop(0, `rgba(246, 118, 146, ${(0.36 * this.blushAlpha).toFixed(3)})`);
-          grad.addColorStop(1, "rgba(246, 118, 146, 0)");
-          ctx.fillStyle = grad;
-          ctx.scale(1, ry / Math.max(1, rx));
-          ctx.beginPath();
-          ctx.arc(0, 0, rx, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-
-      // 2. Real Eyelid Blinking & Subtle Gaze Specular Highlight
-      const closeAmt = clamp(1.0 - this.eyeOpen, 0, 1);
-      for (const ek of ["leftEye", "rightEye"]) {
-        const [eu, ev, ew, eh] = rig[ek];
-        const [cx, cy] = this.deformPoint(eu, ev);
-        const px = cx * cw;
-        const py = cy * ch;
-        const rx = ew * scaleW * 0.56;
-        const ry = eh * scaleH * 0.58;
-
-        ctx.save();
-        ctx.translate(px, py);
-        ctx.rotate(headRot);
-
-        if (closeAmt > 0.04) {
-          // Drop skin-matched upper eyelid smoothly from top down over the eye!
-          const lidH = ry * 2.15 * closeAmt;
-          const topY = -ry * 1.12;
-          const lashY = topY + lidH;
-
-          ctx.save();
-          ctx.beginPath();
-          ctx.ellipse(0, 0, rx * 1.14, ry * 1.16, 0, 0, Math.PI * 2);
-          ctx.clip();
-
-          // Soft skin-tone upper lid fill with subtle shadow crease
-          const lidGrad = ctx.createLinearGradient(0, topY, 0, lashY);
-          lidGrad.addColorStop(0, rig.skin);
-          lidGrad.addColorStop(0.82, rig.skin);
-          lidGrad.addColorStop(1, rig.skinDark);
-          ctx.fillStyle = lidGrad;
-          ctx.fillRect(-rx * 1.25, topY - 2, rx * 2.5, lidH + 2);
-          ctx.restore();
-
-          // Crisp tapered anime eyelash curve at the descending lid edge
-          ctx.strokeStyle = rig.lash;
-          ctx.lineWidth = Math.max(1.8, ry * 0.24);
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          const arch = this.expr === "smile" ? -ry * 0.36 * closeAmt : ry * 0.16 * closeAmt;
-          ctx.moveTo(-rx * 0.96, lashY - arch * 0.4);
-          ctx.quadraticCurveTo(0, lashY + arch, rx * 0.96, lashY - arch * 0.4);
-          ctx.stroke();
-        } else {
-          // Subtle living iris specular glint following cursor gaze!
-          const gx = this.gazeX * rx * 0.22;
-          const gy = this.gazeY * ry * 0.18;
-          ctx.fillStyle = "rgba(255, 255, 255, 0.46)";
-          ctx.beginPath();
-          ctx.arc(-rx * 0.22 + gx, -ry * 0.22 + gy, Math.max(1.2, rx * 0.13), 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-
-      // 3. Real Speech Lip-Sync (only drawn while speaking so idle original painted mouth stays pristine!)
-      if (this.mouthOpen > 0.06) {
-        const [mu, mv, mw] = rig.mouth;
-        const [cx, cy] = this.deformPoint(mu, mv);
-        const rx = mw * scaleW * (0.42 + this.mouthOpen * 0.16);
-        const ry = mw * scaleW * (0.14 + this.mouthOpen * 0.36);
-
-        ctx.save();
-        ctx.translate(cx * cw, cy * ch);
-        ctx.rotate(headRot);
-
-        // Soft skin patch masking original closed line cleanly during open mouth syllable
-        ctx.fillStyle = rig.skin;
-        ctx.globalAlpha = clamp(this.mouthOpen * 1.8, 0, 0.92);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx * 1.18, ry * 1.15, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Warm anime open mouth cavity
-        ctx.globalAlpha = clamp(this.mouthOpen * 1.4, 0, 0.95);
-        const mGrad = ctx.createLinearGradient(0, -ry, 0, ry);
-        mGrad.addColorStop(0, "rgb(98, 42, 52)");
-        mGrad.addColorStop(0.55, rig.lip);
-        mGrad.addColorStop(1, "rgb(225, 134, 136)");
-        ctx.fillStyle = mGrad;
-        ctx.beginPath();
-        ctx.ellipse(0, ry * 0.1, rx * 0.88, ry * 0.86, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Subtle upper teeth highlight on wide vowel openings
-        if (this.mouthOpen > 0.48) {
-          ctx.fillStyle = "rgba(255, 248, 244, 0.82)";
-          ctx.beginPath();
-          ctx.ellipse(0, -ry * 0.36, rx * 0.54, ry * 0.22, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // Crisp upper lip contour
-        ctx.strokeStyle = rig.lash;
-        ctx.lineWidth = Math.max(1.2, rx * 0.11);
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(-rx * 0.90, -ry * 0.18);
-        ctx.quadraticCurveTo(0, -ry * 0.72, rx * 0.90, -ry * 0.18);
-        ctx.stroke();
-
-        ctx.restore();
+        ctx.drawImage(this.img, 0, sy, iw, Math.min(sh, ih - sy), dx, dy, expandW, dh);
       }
     }
   }
 
-  /* ==================== GLOBAL LIVE2D STAGE MANAGER ==================== */
   class Live2DManager {
     constructor() {
-      this.actors = new Map(); // slotEl -> Live2DActorInstance
+      this.actors = new Map();
       this.enabled = true;
       this.mouseX = 0;
       this.mouseY = 0;
@@ -799,11 +763,8 @@
 
     setEnabled(on) {
       this.enabled = Boolean(on);
-      if (!this.enabled) {
-        this.stop();
-      } else if (this.actors.size > 0) {
-        this.start();
-      }
+      if (!this.enabled) this.stop();
+      else if (this.actors.size > 0) this.start();
     }
 
     start() {
@@ -817,8 +778,7 @@
         this.lastTs = ts;
         for (const [slotEl, actor] of this.actors.entries()) {
           if (!slotEl.classList.contains("visible")) continue;
-          const isSpk = slotEl.classList.contains("speaking");
-          actor.update(dt, this.mouseX, this.mouseY, isSpk);
+          actor.update(dt, this.mouseX, this.mouseY, slotEl.classList.contains("speaking"));
           actor.render();
         }
       };

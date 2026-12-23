@@ -22,13 +22,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.534,
-      0.222,
+      0.231,
       0.036
     ],
-    "skin": "rgb(244,210,175)",
-    "skinDark": "rgb(210,170,137)",
-    "lash": "rgb(48,35,35)",
-    "lip": "rgb(209,100,87)"
+    "skin": "rgb(245,211,176)",
+    "skinDark": "rgb(211,171,138)",
+    "lash": "rgb(49,35,35)",
+    "lip": "rgb(210,101,88)",
+    "openMouthBase": false
   },
   "serania": {
     "w": 648,
@@ -52,13 +53,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.542,
-      0.222,
-      0.034
+      0.224,
+      0.032
     ],
-    "skin": "rgb(246,226,211)",
-    "skinDark": "rgb(212,186,173)",
+    "skin": "rgb(246,227,211)",
+    "skinDark": "rgb(212,187,173)",
     "lash": "rgb(49,37,42)",
-    "lip": "rgb(211,108,105)"
+    "lip": "rgb(211,108,105)",
+    "openMouthBase": false
   },
   "liesel": {
     "w": 613,
@@ -82,13 +84,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.488,
-      0.268,
-      0.048
+      0.28,
+      0.052
     ],
-    "skin": "rgb(242,197,162)",
-    "skinDark": "rgb(208,157,124)",
-    "lash": "rgb(48,32,32)",
-    "lip": "rgb(208,94,81)"
+    "skin": "rgb(241,198,163)",
+    "skinDark": "rgb(207,158,125)",
+    "lash": "rgb(48,33,32)",
+    "lip": "rgb(207,95,81)",
+    "openMouthBase": true
   },
   "astrid": {
     "w": 609,
@@ -112,13 +115,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.474,
-      0.312,
+      0.324,
       0.03
     ],
-    "skin": "rgb(249,221,195)",
-    "skinDark": "rgb(215,181,157)",
-    "lash": "rgb(49,36,39)",
-    "lip": "rgb(214,106,97)"
+    "skin": "rgb(249,221,194)",
+    "skinDark": "rgb(215,181,156)",
+    "lash": "rgb(49,36,38)",
+    "lip": "rgb(214,106,97)",
+    "openMouthBase": false
   },
   "sylviane": {
     "w": 610,
@@ -142,13 +146,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.568,
-      0.225,
+      0.229,
       0.034
     ],
-    "skin": "rgb(249,224,208)",
-    "skinDark": "rgb(215,184,170)",
+    "skin": "rgb(249,224,209)",
+    "skinDark": "rgb(215,184,171)",
     "lash": "rgb(49,37,41)",
-    "lip": "rgb(214,107,104)"
+    "lip": "rgb(214,107,104)",
+    "openMouthBase": false
   },
   "mira": {
     "w": 595,
@@ -172,13 +177,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.506,
-      0.254,
+      0.262,
       0.048
     ],
-    "skin": "rgb(247,210,181)",
-    "skinDark": "rgb(213,170,143)",
+    "skin": "rgb(247,211,182)",
+    "skinDark": "rgb(213,171,144)",
     "lash": "rgb(49,35,36)",
-    "lip": "rgb(212,100,90)"
+    "lip": "rgb(212,101,91)",
+    "openMouthBase": true
   },
   "noctia": {
     "w": 603,
@@ -202,13 +208,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.442,
-      0.248,
+      0.26,
       0.03
     ],
-    "skin": "rgb(246,223,204)",
-    "skinDark": "rgb(212,183,166)",
-    "lash": "rgb(49,37,40)",
-    "lip": "rgb(211,107,102)"
+    "skin": "rgb(246,226,207)",
+    "skinDark": "rgb(212,186,169)",
+    "lash": "rgb(49,37,41)",
+    "lip": "rgb(211,108,103)",
+    "openMouthBase": false
   },
   "rion": {
     "w": 528,
@@ -232,13 +239,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.474,
-      0.236,
+      0.246,
       0.036
     ],
-    "skin": "rgb(250,230,213)",
-    "skinDark": "rgb(216,190,175)",
-    "lash": "rgb(50,38,42)",
-    "lip": "rgb(215,110,106)"
+    "skin": "rgb(251,232,215)",
+    "skinDark": "rgb(217,192,177)",
+    "lash": "rgb(50,38,43)",
+    "lip": "rgb(215,111,107)",
+    "openMouthBase": false
   },
   "camilla": {
     "w": 613,
@@ -262,13 +270,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.588,
-      0.214,
+      0.218,
       0.036
     ],
-    "skin": "rgb(246,219,195)",
-    "skinDark": "rgb(212,179,157)",
+    "skin": "rgb(247,220,196)",
+    "skinDark": "rgb(213,180,158)",
     "lash": "rgb(49,36,39)",
-    "lip": "rgb(211,105,97)"
+    "lip": "rgb(212,105,98)",
+    "openMouthBase": false
   },
   "gareth": {
     "w": 680,
@@ -292,13 +301,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.512,
-      0.244,
+      0.256,
       0.046
     ],
-    "skin": "rgb(228,173,135)",
-    "skinDark": "rgb(194,133,97)",
-    "lash": "rgb(45,28,27)",
-    "lip": "rgb(196,83,67)"
+    "skin": "rgb(222,163,126)",
+    "skinDark": "rgb(188,123,88)",
+    "lash": "rgb(44,27,25)",
+    "lip": "rgb(190,78,63)",
+    "openMouthBase": true
   },
   "sebastian": {
     "w": 544,
@@ -322,13 +332,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.59,
-      0.216,
+      0.224,
       0.038
     ],
-    "skin": "rgb(233,197,164)",
-    "skinDark": "rgb(199,157,126)",
+    "skin": "rgb(233,196,163)",
+    "skinDark": "rgb(199,156,125)",
     "lash": "rgb(46,32,32)",
-    "lip": "rgb(200,94,82)"
+    "lip": "rgb(200,94,81)",
+    "openMouthBase": false
   },
   "malchus": {
     "w": 642,
@@ -358,7 +369,8 @@ window.ASVALON_LIVE2D_RIGS = {
     "skin": "rgb(219,188,163)",
     "skinDark": "rgb(185,148,125)",
     "lash": "rgb(43,31,32)",
-    "lip": "rgb(188,90,81)"
+    "lip": "rgb(188,90,81)",
+    "openMouthBase": false
   },
   "aetheria": {
     "w": 654,
@@ -382,13 +394,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.538,
-      0.271,
+      0.281,
       0.03
     ],
-    "skin": "rgb(249,233,221)",
-    "skinDark": "rgb(215,193,183)",
+    "skin": "rgb(247,233,220)",
+    "skinDark": "rgb(213,193,182)",
     "lash": "rgb(49,38,44)",
-    "lip": "rgb(214,111,110)"
+    "lip": "rgb(212,111,110)",
+    "openMouthBase": false
   },
   "serania_combat": {
     "w": 707,
@@ -412,13 +425,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.505,
-      0.262,
+      0.274,
       0.032
     ],
-    "skin": "rgb(236,208,191)",
-    "skinDark": "rgb(202,168,153)",
-    "lash": "rgb(47,34,38)",
-    "lip": "rgb(202,99,95)"
+    "skin": "rgb(231,204,188)",
+    "skinDark": "rgb(197,164,150)",
+    "lash": "rgb(46,34,37)",
+    "lip": "rgb(198,97,94)",
+    "openMouthBase": false
   },
   "serania_smile": {
     "w": 569,
@@ -442,13 +456,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.562,
-      0.234,
+      0.24,
       0.052
     ],
-    "skin": "rgb(252,225,206)",
-    "skinDark": "rgb(218,185,168)",
-    "lash": "rgb(50,37,41)",
-    "lip": "rgb(216,108,103)"
+    "skin": "rgb(252,228,209)",
+    "skinDark": "rgb(218,188,171)",
+    "lash": "rgb(50,38,41)",
+    "lip": "rgb(216,109,104)",
+    "openMouthBase": true
   },
   "noctia_sorrow": {
     "w": 622,
@@ -472,13 +487,14 @@ window.ASVALON_LIVE2D_RIGS = {
     ],
     "mouth": [
       0.442,
-      0.244,
+      0.256,
       0.03
     ],
-    "skin": "rgb(246,224,211)",
-    "skinDark": "rgb(212,184,173)",
+    "skin": "rgb(246,226,213)",
+    "skinDark": "rgb(212,186,175)",
     "lash": "rgb(49,37,42)",
-    "lip": "rgb(211,107,105)"
+    "lip": "rgb(211,108,106)",
+    "openMouthBase": false
   },
   "astrid_combat": {
     "w": 694,
@@ -508,6 +524,7 @@ window.ASVALON_LIVE2D_RIGS = {
     "skin": "rgb(240,215,196)",
     "skinDark": "rgb(206,175,158)",
     "lash": "rgb(48,35,39)",
-    "lip": "rgb(206,103,98)"
+    "lip": "rgb(206,103,98)",
+    "openMouthBase": true
   }
 };

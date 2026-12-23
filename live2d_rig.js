@@ -1,15 +1,18 @@
 /* ==========================================================================
-   《阿斯瓦隆的碎冠之歌》统一单通像素级 WebGL Live2D 引擎 v2.0（零漂移架构）
-   核心突破：
-   1. 彻底废除分离式 Overlay 画布，将 2.5D 骨骼变形、眨眼、实时口型同步、腮红全部
-      合并进同一个 GPU 片元着色器（Single-Pass Unified UV Space）：
-      无论鼠标如何转头、呼吸或物理晃动，眼睑与嘴唇永远与原画五官 0.00px 绝对锁死！
-   2. 逐角色区分闭口/开口笑原画（openMouthBase）：
-      - 闭口立绘：亚像素级精致横向动漫张口（上唇线 + 珊瑚粉内腔 + 细腻上齿高光）
-      - 开口笑立绘（莉瑟尔/米拉等）：纯 UV 纵向颌部微幅呼吸脉冲，绝不在牙齿上盖黑斑！
-   3. 眨眼严守眼眶开合带（不拖拽刘海眉毛），完整覆盖虹膜至下睫线，零违和感。
-   4. 若本地 file:// 触发浏览器 WebGL 跨域限制，自动切换为纯净无贴纸 Canvas2D 呼吸与
-      发丝物理摆动兜底，绝不出现错位悬浮五官。
+   《阿斯瓦隆的碎冠之歌》统一单通像素级贴图驱动 WebGL Live2D 引擎 v3.0
+   核心突破（零漂移 + 原画全嘴宽覆盖 + 零双睫毛 + 完整保留刘海与胡须面具）：
+   1. 单通 GPU 片元着色器同时采样原画 (u_tex, TEXTURE0) 与预烘焙双态面部图集
+      (u_faceTex, TEXTURE1: 上半帧=SOR调和修补闭眼，下半帧=100%全嘴宽说话口型)，
+      两者共享完全相同的 2.5D 骨骼变形后 UV —— 无论怎么转头、呼吸或发丝晃动，
+      眨眼与口型永远与原画五官 0.00px 绝对锁死！
+   2. 眨眼通过自上而下的羽化眼帘揭示预修补的 4x 超采样手绘闭眼图集：
+      - 彻底消除双睫毛残影、虹膜外露与刘海被擦伤
+      - 马尔库斯铁面具内左眼熄灭紫光、加雷斯红胡须完好无损
+   3. 说话口型按每名角色实测真实嘴宽 100% 擦除原画嘴角后驱动：
+      - 闭口立绘：随音量/音节平滑从闭合 → 半开 → 全开，绝无原画嘴角外露！
+      - 开口笑立绘（莉瑟尔/米拉/塞拉妮雅笑颜/加雷斯/阿斯特丽德战姿）：
+        在原画开口笑与干净闭口说话帧间自然开合，停顿后优雅回到标志性原画表情！
+   4. 若本地 file:// 触发跨域限制，自动切换纯净无贴纸 Canvas2D 呼吸与物理摆动兜底。
    ========================================================================== */
 
 (function () {
@@ -22,14 +25,9 @@
   }
   function lerp(a, b, t) { return a + (b - a) * t; }
 
-  function parseRgbVec(rgbStr, fallback) {
-    const m = String(rgbStr || "").match(/\d+/g);
-    if (!m || m.length < 3) return fallback;
-    return [Number(m[0]) / 255, Number(m[1]) / 255, Number(m[2]) / 255];
-  }
-
   const IMG_CACHE = new Map();
   function loadSpriteImage(url, cb) {
+    if (!url) return;
     const cached = IMG_CACHE.get(url);
     if (cached && cached.complete && cached.naturalWidth > 0) {
       cb(cached);
@@ -78,10 +76,14 @@
     }
   `;
 
-  /* Unified Single-Pass Live2D Fragment Shader: 2.5D Deformation + Blink + Lip-Sync + Blush in ONE exact UV space! */
+  /* Unified Single-Pass Texture-Driven Live2D Fragment Shader (v3.0) */
   const FS_SRC = `
     precision highp float;
     uniform sampler2D u_tex;
+    uniform sampler2D u_faceTex;
+    uniform float u_hasFaceTex;
+    uniform vec4 u_faceBox;      // fx0, fy0, fx1, fy1 (normalized 0..1)
+
     uniform vec2 u_pad;          // (padX, padTop)
     uniform float u_aspect;      // imgW / imgH
     uniform float u_time;
@@ -108,11 +110,6 @@
     uniform vec3 u_mouth;        // cx, cy, w
     uniform float u_openMouthBase;
 
-    // Sampled Per-Character Colors
-    uniform vec3 u_skin;
-    uniform vec3 u_skinDark;
-    uniform vec3 u_lash;
-
     // Expression Grading
     uniform float u_moodSat;
     uniform float u_moodBright;
@@ -126,35 +123,24 @@
       return t * t * (3.0 - 2.0 * t);
     }
 
-    vec4 applyBlinkOnEye(vec4 col, vec2 uv, vec4 eye, float closeAmt) {
-      float rx = eye.z * 0.56;
-      float ry = eye.w * 0.64;
+    vec4 blendAtlasEye(vec4 col, vec2 uv, vec2 fuv, vec4 eye, float closeAmt) {
+      float rx = eye.z * 0.76;
+      float ry = eye.w * 0.90;
       float dx = (uv.x - eye.x) / rx;
       float dy = (uv.y - eye.y) / ry;
       float ed = length(vec2(dx, dy));
-      if (ed >= 1.18) return col;
+      if (ed >= 1.16) return col;
 
-      float arch = (1.0 - dx * dx) * 0.20 * closeAmt;
-      float lidEdge = -0.88 + closeAmt * 1.66 + arch;
-      float topGuard = sstep(-1.05, -0.58, dy);
-      float eyeMask = (1.0 - sstep(0.84, 1.14, ed)) * topGuard;
+      // Smooth descending eyelid reveal curtain from top to bottom
+      float lidEdge = -1.12 + closeAmt * 2.40;
+      float sweep = 1.0 - sstep(lidEdge - 0.32, lidEdge + 0.16, dy);
+      float feather = 1.0 - sstep(0.76, 1.14, ed);
+      float mask = sweep * feather * sstep(0.01, 0.12, closeAmt);
+      if (mask <= 0.001) return col;
 
-      vec3 rgb = col.rgb;
-      if (dy < lidEdge) {
-        float lidM = (1.0 - sstep(lidEdge - 0.18, lidEdge + 0.05, dy)) * eyeMask;
-        float crease = sstep(lidEdge - 0.65, lidEdge, dy) * 0.28;
-        vec3 lidCol = mix(u_skin, u_skinDark, crease);
-        rgb = mix(rgb, lidCol, lidM);
-      }
-
-      // Single crisp tapered closed eyelash stroke along lidEdge
-      float distL = abs(dy - lidEdge);
-      float taper = max(0.0, 1.0 - dx * dx * 0.88);
-      if (distL < 0.24 && abs(dx) < 0.96) {
-        float lm = (1.0 - sstep(0.06, 0.23, distL)) * taper * closeAmt * 0.94;
-        rgb = mix(rgb, u_lash, lm);
-      }
-      return vec4(rgb, col.a);
+      vec2 atlasUv = vec2(clamp(fuv.x, 0.002, 0.998), clamp(fuv.y, 0.002, 0.998) * 0.5);
+      vec4 closedCol = texture2D(u_faceTex, atlasUv);
+      return vec4(mix(col.rgb, closedCol.rgb, mask * closedCol.a), col.a);
     }
 
     vec4 applyGazeGlint(vec4 col, vec2 uv, vec4 eye) {
@@ -163,7 +149,7 @@
       vec2 p = vec2(uv.x - eye.x, uv.y - eye.y);
       vec2 glintPos = vec2(-rx * 0.24 + u_gaze.x * rx * 0.22, -ry * 0.22 + u_gaze.y * ry * 0.18);
       float d = length((p - glintPos) / vec2(rx * 0.16, ry * 0.18));
-      float gl = (1.0 - sstep(0.35, 1.0, d)) * 0.42;
+      float gl = (1.0 - sstep(0.35, 1.0, d)) * 0.36;
       return vec4(mix(col.rgb, vec3(1.0), gl), col.a);
     }
 
@@ -221,68 +207,65 @@
 
       if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) discard;
 
-      // 5. Open-smile base characters (Liesel, Mira, etc.): subtle UV jaw modulation on their OWN painted smile!
-      vec2 sampleUv = vec2(u, v);
-      if (u_openMouthBase > 0.5 && u_mouthOpen > 0.02) {
-        float mh = u_mouth.z * 0.40;
-        vec2 dm = vec2((u - u_mouth.x) / (u_mouth.z * 0.72), (v - u_mouth.y) / (mh * 1.45));
-        float d2 = dot(dm, dm);
-        if (d2 < 1.5) {
-          float env = exp(-d2 * 1.4);
-          sampleUv.y = u_mouth.y + (v - u_mouth.y) * (1.0 - 0.28 * u_mouthOpen * env);
+      vec4 col = texture2D(u_tex, vec2(u, v));
+      if (col.a < 0.01) discard;
+
+      // 5. Texture-Driven Dual-State Face Atlas (0.00px drift, 100% full-width mouth & clean blink!)
+      bool inFaceBox = (u_hasFaceTex > 0.5)
+        && (u >= u_faceBox.x && u <= u_faceBox.z && v >= u_faceBox.y && v <= u_faceBox.w);
+
+      if (inFaceBox) {
+        vec2 fSize = max(vec2(0.001), u_faceBox.zw - u_faceBox.xy);
+        vec2 fuv = (vec2(u, v) - u_faceBox.xy) / fSize;
+
+        // 5A. Blink (top half of u_faceTex)
+        float closeAmt = clamp(1.0 - u_eyeOpen, 0.0, 1.0);
+        if (closeAmt > 0.015) {
+          col = blendAtlasEye(col, vec2(u, v), fuv, u_leftEye, closeAmt);
+          col = blendAtlasEye(col, vec2(u, v), fuv, u_rightEye, closeAmt);
+        } else {
+          col = applyGazeGlint(col, vec2(u, v), u_leftEye);
+          col = applyGazeGlint(col, vec2(u, v), u_rightEye);
+        }
+
+        // 5B. Full-Width Lip-Sync (bottom half of u_faceTex)
+        if (u_mouthOpen > 0.02) {
+          float mrx = max(u_mouth.z * 0.86, 0.028);
+          float mry = max(u_mouth.z * (u_openMouthBase > 0.5 ? 0.44 : 0.36), 0.018);
+          vec2 md = vec2((u - u_mouth.x) / mrx, (v - u_mouth.y) / mry);
+          float mdLen = length(md);
+          if (mdLen < 1.15) {
+            float feather = 1.0 - sstep(0.74, 1.14, mdLen);
+            float mouthCenterFy = (u_mouth.y - u_faceBox.y) / fSize.y;
+            float mFy = fuv.y;
+            if (u_openMouthBase < 0.5) {
+              // Smooth vertical aperture scaling from half-open to full-open around lip center
+              float vScale = mix(1.38, 1.0, sstep(0.18, 0.92, u_mouthOpen));
+              mFy = mouthCenterFy + (fuv.y - mouthCenterFy) * vScale;
+            }
+            vec2 mouthAtlasUv = vec2(clamp(fuv.x, 0.002, 0.998), 0.5 + clamp(mFy, 0.004, 0.996) * 0.5);
+            vec4 talkCol = texture2D(u_faceTex, mouthAtlasUv);
+            float talkMix = feather * sstep(0.02, 0.28, u_mouthOpen) * talkCol.a;
+            col.rgb = mix(col.rgb, talkCol.rgb, talkMix);
+          }
+        }
+      } else {
+        float closeAmt = clamp(1.0 - u_eyeOpen, 0.0, 1.0);
+        if (closeAmt <= 0.015) {
+          col = applyGazeGlint(col, vec2(u, v), u_leftEye);
+          col = applyGazeGlint(col, vec2(u, v), u_rightEye);
         }
       }
-
-      vec4 col = texture2D(u_tex, sampleUv);
-      if (col.a < 0.01) discard;
 
       // 6. Soft Rose Cheek Blush strictly beneath both deformed eyes
       if (u_blush > 0.02) {
         vec2 lc = vec2((u - u_leftEye.x) / (u_leftEye.z * 0.88), (v - (u_leftEye.y + u_leftEye.w * 1.05)) / (u_leftEye.w * 0.72));
         vec2 rc = vec2((u - u_rightEye.x) / (u_rightEye.z * 0.88), (v - (u_rightEye.y + u_rightEye.w * 1.05)) / (u_rightEye.w * 0.72));
-        float bl = (exp(-dot(lc, lc) * 1.6) + exp(-dot(rc, rc) * 1.6)) * 0.26 * u_blush;
-        col.rgb = mix(col.rgb, vec3(0.96, 0.45, 0.56), clamp(bl, 0.0, 0.36));
+        float bl = (exp(-dot(lc, lc) * 1.6) + exp(-dot(rc, rc) * 1.6)) * 0.25 * u_blush;
+        col.rgb = mix(col.rgb, vec3(0.96, 0.45, 0.56), clamp(bl, 0.0, 0.34));
       }
 
-      // 7. Zero-Drift Unified Single-Pass Eyelid Blink (or living gaze sparkle when open!)
-      float closeAmt = clamp(1.0 - u_eyeOpen, 0.0, 1.0);
-      if (closeAmt > 0.02) {
-        col = applyBlinkOnEye(col, vec2(u, v), u_leftEye, closeAmt);
-        col = applyBlinkOnEye(col, vec2(u, v), u_rightEye, closeAmt);
-      } else {
-        col = applyGazeGlint(col, vec2(u, v), u_leftEye);
-        col = applyGazeGlint(col, vec2(u, v), u_rightEye);
-      }
-
-      // 8. Zero-Drift Unified Anime Lip-Sync for Closed-Mouth Sprites
-      if (u_openMouthBase < 0.5 && u_mouthOpen > 0.05) {
-        float mrx = u_mouth.z * (0.42 + u_mouthOpen * 0.12);
-        float mry = u_mouth.z * (0.07 + u_mouthOpen * 0.20);
-        float dx = (u - u_mouth.x) / mrx;
-        float dy = (v - u_mouth.y) / mry;
-        float topC = -0.78 + 0.25 * dx * dx;
-        float botC = 1.0 - 0.55 * dx * dx;
-        if (abs(dx) < 1.12 && dy > topC - 0.38 && dy < botC + 0.35) {
-          if (abs(dx) < 0.98 && dy >= topC && dy <= botC) {
-            float ex = 1.0 - sstep(0.75, 0.98, abs(dx));
-            float et = sstep(topC, topC + 0.22, dy);
-            float eb = 1.0 - sstep(botC - 0.25, botC, dy);
-            float inM = ex * et * eb * clamp(u_mouthOpen * 1.4, 0.0, 0.94);
-            float tn = (dy - topC) / max(0.01, botC - topC);
-            vec3 mCol = (tn < 0.26 && u_mouthOpen > 0.42)
-              ? vec3(0.98, 0.94, 0.93)
-              : mix(vec3(0.64, 0.29, 0.33), vec3(0.85, 0.49, 0.52), sstep(0.35, 0.85, tn));
-            col.rgb = mix(col.rgb, mCol, inM);
-          }
-          float distUL = abs(dy - topC);
-          if (abs(dx) < 1.0 && distUL < 0.26) {
-            float ulM = (1.0 - sstep(0.06, 0.25, distUL)) * (1.0 - dx * dx * 0.75) * clamp(u_mouthOpen * 1.3, 0.0, 0.82);
-            col.rgb = mix(col.rgb, u_lash, ulM);
-          }
-        }
-      }
-
-      // 9. Mood Grading
+      // 7. Mood Grading
       float lum = dot(col.rgb, vec3(0.299, 0.587, 0.114));
       vec3 finalRgb = mix(vec3(lum), col.rgb, u_moodSat) * u_moodBright;
       finalRgb = mix(finalRgb, finalRgb * u_tint, u_tintMix);
@@ -296,9 +279,11 @@
       this.charId = null;
       this.spriteKey = null;
       this.src = null;
+      this.faceSrc = null;
       this.expr = "neutral";
       this.isSpeaking = false;
       this.img = null;
+      this.faceImg = null;
       this.rig = null;
 
       this.padX = 0.07;
@@ -319,6 +304,7 @@
       this.blinkDouble = false;
       this.mouthTarget = 0;
       this.mouthOpen = 0;
+      this.syllableTick = 0;
       this.blushAlpha = 0;
       this.gazeX = 0;
       this.gazeY = 0;
@@ -332,8 +318,11 @@
       this.gl = null;
       this.glProg = null;
       this.glTex = null;
+      this.glFaceTex = null;
       this.glU = {};
       this.glDirtyTex = false;
+      this.glDirtyFaceTex = false;
+      this.glFaceReady = false;
       this.ctx2d = null;
     }
 
@@ -393,29 +382,39 @@
         gl.enableVertexAttribArray(aUv);
         gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8);
 
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        const makeTex = () => {
+          const t = gl.createTexture();
+          gl.bindTexture(gl.TEXTURE_2D, t);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          return t;
+        };
+        const tex = makeTex();
+        const faceTex = makeTex();
 
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
         const uNames = [
+          "u_tex", "u_faceTex", "u_hasFaceTex", "u_faceBox",
           "u_pad", "u_aspect", "u_time", "u_angleX", "u_angleY", "u_angleZ",
           "u_bodyX", "u_breath", "u_hairSwing", "u_clothSwing", "u_bounceY",
           "u_eyeOpen", "u_mouthOpen", "u_blush", "u_gaze",
           "u_neck", "u_headTop", "u_leftEye", "u_rightEye", "u_mouth", "u_openMouthBase",
-          "u_skin", "u_skinDark", "u_lash", "u_moodSat", "u_moodBright", "u_tint", "u_tintMix",
+          "u_moodSat", "u_moodBright", "u_tint", "u_tintMix",
         ];
         this.glU = {};
         for (const n of uNames) this.glU[n] = gl.getUniformLocation(prog, n);
+        gl.uniform1i(this.glU.u_tex, 0);
+        gl.uniform1i(this.glU.u_faceTex, 1);
 
         this.gl = gl;
         this.glProg = prog;
         this.glTex = tex;
+        this.glFaceTex = faceTex;
+        this.glFaceReady = false;
         this.useWebGL = true;
       } catch (_) {
         this.fallbackToCanvas2D();
@@ -480,17 +479,12 @@
         headTop: 0.05,
         leftEye: [0.45, 0.18, 0.05, 0.022],
         rightEye: [0.55, 0.18, 0.05, 0.022],
-        mouth: [0.50, 0.23, 0.036],
-        skin: "rgb(230,200,180)",
-        skinDark: "rgb(192,158,140)",
-        lash: "rgb(42,30,32)",
+        mouth: [0.50, 0.23, 0.040],
+        faceBox: [0.25, 0.08, 0.75, 0.30],
+        faceAtlas: null,
         openMouthBase: false,
       };
-      this.rig = Object.assign({}, r, {
-        skinVec: parseRgbVec(r.skin, [0.90, 0.78, 0.70]),
-        skinDarkVec: parseRgbVec(r.skinDark, [0.76, 0.62, 0.55]),
-        lashVec: parseRgbVec(r.lash, [0.16, 0.11, 0.12]),
-      });
+      this.rig = r;
 
       if (srcChanged) {
         this.src = src;
@@ -500,6 +494,21 @@
           this.glDirtyTex = true;
           this.syncCanvasSize();
         });
+      }
+
+      const nextFaceSrc = r.faceAtlas || null;
+      if (this.faceSrc !== nextFaceSrc) {
+        this.faceSrc = nextFaceSrc;
+        this.faceImg = null;
+        this.glFaceReady = false;
+        this.glDirtyFaceTex = false;
+        if (nextFaceSrc) {
+          loadSpriteImage(nextFaceSrc, (loadedFace) => {
+            if (this.faceSrc !== nextFaceSrc) return;
+            this.faceImg = loadedFace;
+            this.glDirtyFaceTex = true;
+          });
+        }
       }
     }
 
@@ -544,12 +553,18 @@
     pulseSpeech(charCode) {
       if (!this.isSpeaking) return;
       if ("，。、；：！？…—·（）“”\"' ".includes(charCode)) {
-        this.mouthTarget = 0.04;
-      } else {
-        const h = (charCode.charCodeAt(0) * 37) % 100;
-        this.mouthTarget = 0.42 + (h / 100) * 0.56;
-        this.angleY.impulse(-0.04);
+        this.mouthTarget = 0.0;
+        return;
       }
+      this.syllableTick++;
+      const h = (charCode.charCodeAt(0) * 37) % 100;
+      if (this.rig && this.rig.openMouthBase) {
+        // Open-smile base sprites: alternate cleanly between original smile (0.0) and closed talking frame (0.85)
+        this.mouthTarget = (this.syllableTick % 2 === 0) ? 0.90 : 0.06;
+      } else {
+        this.mouthTarget = 0.45 + (h / 100) * 0.55;
+      }
+      this.angleY.impulse(-0.035);
     }
 
     update(dt, mouseX, mouseY, isActiveSpeaking) {
@@ -565,7 +580,7 @@
       let exprAngleY = 0, exprAngleZ = 0, targetBlush = 0;
       if (this.expr === "sorrow") { exprAngleY = 0.32; exprAngleZ = -0.16; }
       else if (this.expr === "blush") { exprAngleY = 0.14; exprAngleZ = -0.20; targetBlush = 0.85; }
-      else if (this.expr === "smile") { exprAngleY = -0.09; exprAngleZ = 0.12; targetBlush = 0.24; }
+      else if (this.expr === "smile") { exprAngleY = -0.09; exprAngleZ = 0.12; targetBlush = 0.22; }
       else if (this.expr === "combat") { exprAngleY = -0.10; exprAngleZ = -0.10; }
 
       const trackWeight = isActiveSpeaking ? 0.68 : 0.36;
@@ -593,7 +608,7 @@
       // Natural Blink State Machine
       if (this.blinkPhase >= 0) {
         this.blinkPhase += dt;
-        const closeDur = 0.068, holdDur = 0.032, openDur = 0.125;
+        const closeDur = 0.068, holdDur = 0.036, openDur = 0.128;
         const total = closeDur + holdDur + openDur;
         if (this.blinkPhase < closeDur) {
           this.eyeOpen = 1 - smoothstep(0, closeDur, this.blinkPhase);
@@ -623,7 +638,7 @@
       if (!this.isSpeaking) {
         this.mouthTarget = 0;
       } else {
-        this.mouthTarget = Math.max(0, this.mouthTarget - dt * 2.1);
+        this.mouthTarget = Math.max(0, this.mouthTarget - dt * 2.2);
       }
       this.mouthOpen = lerp(this.mouthOpen, this.mouthTarget, Math.min(1, dt * 22));
       this.blushAlpha = lerp(this.blushAlpha, targetBlush, Math.min(1, dt * 4.5));
@@ -643,26 +658,41 @@
       const gl = this.gl;
       if (this.glDirtyTex) {
         try {
+          gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, this.glTex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.img);
           this.glDirtyTex = false;
         } catch (_) {
-          // Local file:// SecurityError -> switch cleanly to sticker-free Canvas2D breathing & sway!
           this.fallbackToCanvas2D();
           this.renderCleanCanvas2D();
           return;
+        }
+      }
+      if (this.glDirtyFaceTex && this.faceImg && this.faceImg.complete && this.faceImg.naturalWidth > 0) {
+        try {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, this.glFaceTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.faceImg);
+          this.glDirtyFaceTex = false;
+          this.glFaceReady = true;
+        } catch (_) {
+          this.glFaceReady = false;
+          this.glDirtyFaceTex = false;
         }
       }
 
       const U = this.glU;
       const rig = this.rig;
       const breath = Math.sin(this.time * 1.65) * 0.5 + 0.5;
+      const fb = rig.faceBox || [0.25, 0.08, 0.75, 0.30];
 
       gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(this.glProg);
 
+      gl.uniform1f(U.u_hasFaceTex, this.glFaceReady ? 1.0 : 0.0);
+      gl.uniform4f(U.u_faceBox, fb[0], fb[1], fb[2], fb[3]);
       gl.uniform2f(U.u_pad, this.padX, this.padTop);
       gl.uniform1f(U.u_aspect, this.img.naturalWidth / Math.max(1, this.img.naturalHeight));
       gl.uniform1f(U.u_time, this.time);
@@ -686,10 +716,6 @@
       gl.uniform3f(U.u_mouth, rig.mouth[0], rig.mouth[1], rig.mouth[2]);
       gl.uniform1f(U.u_openMouthBase, rig.openMouthBase ? 1.0 : 0.0);
 
-      gl.uniform3fv(U.u_skin, rig.skinVec);
-      gl.uniform3fv(U.u_skinDark, rig.skinDarkVec);
-      gl.uniform3fv(U.u_lash, rig.lashVec);
-
       let sat = 1.0, bright = 1.0, tint = [1, 1, 1], tintMix = 0.0;
       if (this.expr === "sorrow") { sat = 0.84; bright = 0.94; tint = [0.88, 0.94, 1.05]; tintMix = 0.22; }
       else if (this.expr === "combat") { sat = 1.08; bright = 1.03; }
@@ -701,7 +727,10 @@
       gl.uniform3fv(U.u_tint, tint);
       gl.uniform1f(U.u_tintMix, tintMix);
 
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.glTex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.glFaceTex);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 

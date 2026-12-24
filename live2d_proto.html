@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>塞拉妮雅 · 真实多层拆件 Live2D v5.0 验货台</title>
+  <style>
+    :root {
+      --bg: #0c101b;
+      --panel: rgba(18, 24, 40, 0.92);
+      --border: rgba(212, 180, 114, 0.28);
+      --gold: #e6c67c;
+      --text: #eef2fa;
+      --muted: #93a1be;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at 38% 35%, #1d2846 0%, #0d1220 55%, #070a12 100%);
+      color: var(--text);
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      display: grid;
+      grid-template-columns: 1fr 360px;
+      overflow: hidden;
+    }
+    @media (max-width: 900px) {
+      body { grid-template-columns: 1fr; overflow: auto; }
+    }
+    .stage {
+      position: relative;
+      height: 100vh;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      overflow: hidden;
+      cursor: grab;
+    }
+    .stage-badge {
+      position: absolute;
+      top: 16px;
+      left: 20px;
+      background: rgba(12, 16, 28, 0.78);
+      border: 1px solid var(--border);
+      padding: 10px 14px;
+      border-radius: 10px;
+      backdrop-filter: blur(8px);
+      z-index: 5;
+    }
+    .stage-badge h1 { margin: 0 0 4px; font-size: 16px; color: var(--gold); }
+    .stage-badge p { margin: 0; font-size: 12px; color: var(--muted); }
+    .back-link {
+      position: absolute;
+      top: 16px;
+      right: 20px;
+      color: var(--gold);
+      text-decoration: none;
+      font-size: 13px;
+      border: 1px solid var(--border);
+      padding: 7px 12px;
+      border-radius: 8px;
+      background: rgba(14, 20, 34, 0.8);
+      z-index: 5;
+    }
+    .back-link:hover { background: rgba(230, 198, 124, 0.16); }
+    #proto-slot {
+      height: 92vh;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    .live2d-stage-box { position: relative; }
+    .live2d-mesh-canvas { width: 100%; height: 100%; display: block; }
+    .controls {
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 16px 18px 28px;
+    }
+    .sec { margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    .sec h2 { margin: 0 0 10px; font-size: 13px; letter-spacing: 0.06em; color: var(--gold); text-transform: uppercase; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      background: rgba(230, 198, 124, 0.12);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover, button.active { background: rgba(230, 198, 124, 0.30); border-color: var(--gold); color: #fff; }
+    .slider-row { display: grid; grid-template-columns: 118px 1fr 38px; align-items: center; gap: 8px; margin: 7px 0; font-size: 12px; }
+    .slider-row label { color: var(--muted); }
+    .slider-row span { text-align: right; color: var(--gold); font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: var(--gold); }
+    .layer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 12px; }
+    .layer-item { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
+    .layer-item input { accent-color: var(--gold); }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="stage-badge">
+      <h1>塞拉妮雅 · Live2D v5.0 多层拆件原型</h1>
+      <p>移动鼠标测试真眼球追踪 / 头部 2.5D 视差 / 发丝物理摆链；点击立绘触发轻晃与眨眼</p>
+    </div>
+    <a class="back-link" href="./index.html">← 返回主游戏</a>
+    <div id="proto-slot" class="visible speaking"></div>
+  </div>
+
+  <aside class="controls">
+    <div class="sec">
+      <h2>模式与快捷测试</h2>
+      <div class="btn-row">
+        <button id="btn-auto" class="active">自动鼠标追踪 + 呼吸</button>
+        <button id="btn-manual">手动参数滑块</button>
+        <button id="btn-talk">模拟连续说话口型</button>
+        <button id="btn-blink">单次眨眼</button>
+        <button id="btn-wink">单眼 Wink</button>
+        <button id="btn-blush">害羞红晕</button>
+        <button id="btn-reset">重置参数</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>Live2D Cubism 标准参数</h2>
+      <div class="slider-row"><label>ParamAngleX</label><input id="s-ax" type="range" min="-1" max="1" step="0.02" value="0"><span id="v-ax">0.00</span></div>
+      <div class="slider-row"><label>ParamAngleY</label><input id="s-ay" type="range" min="-1" max="1" step="0.02" value="0"><span id="v-ay">0.00</span></div>
+      <div class="slider-row"><label>ParamAngleZ</label><input id="s-az" type="range" min="-1" max="1" step="0.02" value="0"><span id="v-az">0.00</span></div>
+      <div class="slider-row"><label>ParamEyeBallX</label><input id="s-ex" type="range" min="-1" max="1" step="0.02" value="0"><span id="v-ex">0.00</span></div>
+      <div class="slider-row"><label>ParamEyeBallY</label><input id="s-ey" type="range" min="-1" max="1" step="0.02" value="0"><span id="v-ey">0.00</span></div>
+      <div class="slider-row"><label>ParamEyeLOpen</label><input id="s-el" type="range" min="0" max="1" step="0.02" value="1"><span id="v-el">1.00</span></div>
+      <div class="slider-row"><label>ParamEyeROpen</label><input id="s-er" type="range" min="0" max="1" step="0.02" value="1"><span id="v-er">1.00</span></div>
+      <div class="slider-row"><label>ParamMouthOpenY</label><input id="s-mo" type="range" min="0" max="1" step="0.02" value="0"><span id="v-mo">0.00</span></div>
+      <div class="slider-row"><label>ParamBreath</label><input id="s-br" type="range" min="0" max="1" step="0.02" value="0.5"><span id="v-br">0.50</span></div>
+      <div class="slider-row"><label>图层爆炸展开</label><input id="s-exp" type="range" min="0" max="1" step="0.02" value="0"><span id="v-exp">0.00</span></div>
+    </div>
+
+    <div class="sec">
+      <h2>12 层拆件开关（验证真分层）</h2>
+      <div class="layer-grid" id="layer-grid"></div>
+    </div>
+  </aside>
+
+  <script src="live2d_models.js"></script>
+  <script src="live2d_rigs.js"></script>
+  <script src="live2d_rig.js"></script>
+  <script>
+    const slot = document.getElementById("proto-slot");
+    const actor = window.ASVALON_LIVE2D.mountActor(
+      slot, "serania", "serania", "assets/portraits/serania.png", "neutral", "#e6c67c", false
+    );
+
+    const layerLabels = [
+      ["backHair", "z0 后发"],
+      ["body", "z1 躯干+颈部"],
+      ["scleraL", "z2 左眼白"],
+      ["scleraR", "z2 右眼白"],
+      ["irisL", "z3 左虹膜"],
+      ["irisR", "z3 右虹膜"],
+      ["headBase", "z4 头脸底(镂空眼)"],
+      ["eyelidL", "z5 左上睫毛/眼皮"],
+      ["eyelidR", "z5 右上睫毛/眼皮"],
+      ["sideHairL", "z6 左侧编发"],
+      ["sideHairR", "z6 右侧编发"],
+      ["frontBangs", "z7 额前刘海+冠冕"],
+    ];
+
+    const hiddenLayers = {};
+    let manualMode = false;
+    let blushOn = false;
+    let talkTimer = null;
+
+    const layerGrid = document.getElementById("layer-grid");
+    for (const [k, label] of layerLabels) {
+      const lab = document.createElement("label");
+      lab.className = "layer-item";
+      lab.innerHTML = `<input type="checkbox" checked data-layer="${k}"> ${label}`;
+      lab.querySelector("input").addEventListener("change", (e) => {
+        hiddenLayers[k] = !e.target.checked;
+        syncOverride();
+      });
+      layerGrid.appendChild(lab);
+    }
+
+    const sliders = {
+      ax: ["angleX", 0], ay: ["angleY", 0], az: ["angleZ", 0],
+      ex: ["eyeBallX", 0], ey: ["eyeBallY", 0],
+      el: ["eyeLOpen", 1], er: ["eyeROpen", 1],
+      mo: ["mouthOpen", 0], br: ["breath", 0.5], exp: ["explode", 0],
+    };
+
+    function syncOverride() {
+      const exp = parseFloat(document.getElementById("s-exp").value);
+      const hasHidden = Object.values(hiddenLayers).some(Boolean);
+      if (!manualMode && exp === 0 && !hasHidden && !blushOn) {
+        actor.manualOverride = null;
+        return;
+      }
+      const ov = { explode: exp, hiddenLayers };
+      if (blushOn) ov.blush = 0.88;
+      if (manualMode) {
+        for (const [id, [prop]] of Object.entries(sliders)) {
+          if (id === "exp") continue;
+          ov[prop] = parseFloat(document.getElementById("s-" + id).value);
+        }
+      }
+      actor.manualOverride = ov;
+    }
+
+    for (const id of Object.keys(sliders)) {
+      const inp = document.getElementById("s-" + id);
+      const val = document.getElementById("v-" + id);
+      inp.addEventListener("input", () => {
+        val.textContent = parseFloat(inp.value).toFixed(2);
+        if (id !== "exp" && !manualMode) {
+          manualMode = true;
+          document.getElementById("btn-manual").classList.add("active");
+          document.getElementById("btn-auto").classList.remove("active");
+        }
+        syncOverride();
+      });
+    }
+
+    document.getElementById("btn-auto").addEventListener("click", () => {
+      manualMode = false;
+      document.getElementById("btn-auto").classList.add("active");
+      document.getElementById("btn-manual").classList.remove("active");
+      syncOverride();
+    });
+
+    document.getElementById("btn-manual").addEventListener("click", () => {
+      manualMode = true;
+      document.getElementById("btn-manual").classList.add("active");
+      document.getElementById("btn-auto").classList.remove("active");
+      syncOverride();
+    });
+
+    document.getElementById("btn-talk").addEventListener("click", (e) => {
+      if (talkTimer) {
+        clearInterval(talkTimer); talkTimer = null;
+        actor.setSpeaking(false);
+        e.target.classList.remove("active");
+      } else {
+        manualMode = false;
+        document.getElementById("btn-auto").classList.add("active");
+        document.getElementById("btn-manual").classList.remove("active");
+        syncOverride();
+        actor.setSpeaking(true);
+        const sample = "阿斯瓦隆的晨光正在苏醒，埃兰，这一次我们一定要守住银铃的誓约。";
+        let idx = 0;
+        talkTimer = setInterval(() => {
+          actor.pulseSpeech(sample[idx % sample.length]);
+          idx++;
+        }, 95);
+        e.target.classList.add("active");
+      }
+    });
+
+    document.getElementById("btn-blink").addEventListener("click", () => {
+      actor.blinkPhase = 0;
+    });
+
+    document.getElementById("btn-wink").addEventListener("click", () => {
+      manualMode = true;
+      document.getElementById("btn-manual").classList.add("active");
+      document.getElementById("btn-auto").classList.remove("active");
+      document.getElementById("s-el").value = "0"; document.getElementById("v-el").textContent = "0.00";
+      document.getElementById("s-er").value = "1"; document.getElementById("v-er").textContent = "1.00";
+      document.getElementById("s-az").value = "0.28"; document.getElementById("v-az").textContent = "0.28";
+      document.getElementById("s-mo").value = "0.52"; document.getElementById("v-mo").textContent = "0.52";
+      syncOverride();
+    });
+
+    document.getElementById("btn-blush").addEventListener("click", (e) => {
+      blushOn = !blushOn;
+      e.target.classList.toggle("active", blushOn);
+      syncOverride();
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      manualMode = false; blushOn = false;
+      document.getElementById("btn-auto").classList.add("active");
+      document.getElementById("btn-manual").classList.remove("active");
+      document.getElementById("btn-blush").classList.remove("active");
+      for (const [id, [, def]] of Object.entries(sliders)) {
+        document.getElementById("s-" + id).value = String(def);
+        document.getElementById("v-" + id).textContent = def.toFixed(2);
+      }
+      for (const inp of layerGrid.querySelectorAll("input")) {
+        inp.checked = true;
+        hiddenLayers[inp.dataset.layer] = false;
+      }
+      syncOverride();
+    });
+
+    document.getElementById("stage").addEventListener("click", (e) => {
+      window.ASVALON_LIVE2D.tapAtClientPoint(e.clientX, e.clientY);
+    });
+  </script>
+</body>
+</html>

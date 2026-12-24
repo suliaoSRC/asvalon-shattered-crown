@@ -76,10 +76,14 @@
     precision highp float;
     uniform sampler2D u_tex;
     uniform vec4 u_box;          // layer normalized box in full sprite (x0, y0, x1, y1)
-    uniform float u_isHead;      // 1.0 only on headBase (enables layered mouth deformer + blush)
+    uniform float u_isHead;      // 1.0 only on headBase (dynamic eye-holes + moving curved lashes + mouth + blush)
     uniform vec4 u_mouth;        // x0, x1, y_mid, openAmt
     uniform vec4 u_eyeL;         // cx, cy, rx, ry
     uniform vec4 u_eyeR;         // cx, cy, rx, ry
+    uniform vec2 u_eyeOpen;      // (eyeLOpen, eyeROpen)
+    uniform vec2 u_eyeTilt;      // (tiltL, tiltR)
+    uniform vec3 u_lashCol;      // exact per-character dark lash RGB
+    uniform vec2 u_modelSize;    // (W, H) for 1px crisp anti-aliased eyelashes
     uniform float u_blush;
     uniform float u_moodSat;
     uniform float u_moodBright;
@@ -93,13 +97,67 @@
       return t * t * (3.0 - 2.0 * t);
     }
 
+    vec4 applyDynamicEye(vec4 col, vec2 fullUv, vec4 eye, float tilt, float eyeOpen) {
+      float dx = (fullUv.x - eye.x) / max(1e-5, eye.z);
+      float ax = abs(dx);
+      if (ax >= 1.18) return col;
+
+      float aspect = u_modelSize.x / max(1.0, u_modelSize.y);
+      float pxY = 1.0 / max(1.0, u_modelSize.y);
+      float yTilt = tilt * (fullUv.x - eye.x) * aspect;
+      float archUp = max(0.0, 1.0 - 0.88 * dx * dx);
+      float archDn = max(0.0, 1.0 - 0.82 * dx * dx);
+      float yUpOpen = eye.y + yTilt - eye.w * (0.82 * archUp + 0.04);
+      float yDnOpen = eye.y + yTilt + eye.w * (0.68 * archDn + 0.02);
+      float yClosed = eye.y + yTilt + eye.w * (0.24 - 0.22 * archUp);
+
+      float yLid = mix(yClosed, yUpOpen, eyeOpen);
+      float yBot = mix(yClosed, yDnOpen, clamp(eyeOpen * 1.45, 0.0, 1.0));
+
+      // 1. Dynamic transparent eye opening strictly between yLid and yBot (0.00px aligned to sclera & moving iris!)
+      float openGap = max(0.0, yBot - yLid);
+      if (ax < 1.02 && openGap > pxY * 0.6) {
+        float aTop = sstep(yLid - pxY * 0.4, yLid + pxY * 1.6, fullUv.y);
+        float aBot = 1.0 - sstep(yBot - pxY * 1.6, yBot + pxY * 0.4, fullUv.y);
+        float aSide = 1.0 - sstep(0.84, 1.02, ax);
+        float hole = aTop * aBot * aSide;
+        col.a *= (1.0 - hole);
+      }
+
+      // 2. Delicate lower-lash shadow along yBot when eye is open
+      if (eyeOpen > 0.15) {
+        float dBot = abs(fullUv.y - yBot) / (pxY * 1.6);
+        float botM = (1.0 - sstep(0.25, 1.0, dBot)) * (1.0 - sstep(0.60, 0.96, ax)) * 0.36 * eyeOpen;
+        col.rgb = mix(col.rgb, u_lashCol, botM);
+      }
+
+      // 3. Crisp tapered anime upper eyelash riding EXACTLY on live yLid(t) curve!
+      float taper = pow(clamp(1.0 - (dx * 0.94) * (dx * 0.94), 0.0, 1.0), 0.65);
+      float lashHalfTh = pxY * (1.05 + 1.85 * taper * (0.85 + 0.15 * eyeOpen));
+      float dLid = abs(fullUv.y - (yLid - pxY * 0.4)) / max(1e-6, lashHalfTh);
+      float lashM = (1.0 - sstep(0.42, 1.18, dLid)) * (1.0 - sstep(0.86, 1.08, ax));
+      if (lashM > 0.001) {
+        col.rgb = mix(col.rgb, u_lashCol, lashM);
+        col.a = max(col.a, lashM);
+      }
+
+      // 4. Subtle anime double-eyelid crease line 4.8px above live yLid
+      if (ax < 0.85) {
+        float creaseY = yLid - pxY * (4.8 + 1.6 * eyeOpen);
+        float dCr = abs(fullUv.y - creaseY) / (pxY * 1.15);
+        float crM = (1.0 - sstep(0.2, 1.0, dCr)) * (1.0 - sstep(0.55, 0.85, ax)) * 0.24;
+        col.rgb = mix(col.rgb, vec3(0.588, 0.463, 0.447), crM);
+      }
+
+      return col;
+    }
+
     void main() {
       vec2 uv = v_uv;
       float mouthGapMask = 0.0;
       float mouthTn = 0.0;
       float mOpen = u_mouth.w;
 
-      // Full-sprite normalized coordinate of this fragment
       vec2 fullUv = mix(u_box.xy, u_box.zw, uv);
 
       // Authentic head-attached mouth deformer (splits artist's own painted lip curve + jaw drop!)
@@ -136,6 +194,13 @@
 
       vec4 col = texture2D(u_tex, clamp(uv, 0.0, 1.0));
       if (col.a < 0.008) discard;
+
+      // Apply 0.00px-aligned dynamic eyelid holes + curved eyelashes directly in headBase UV space!
+      if (u_isHead > 0.5) {
+        col = applyDynamicEye(col, fullUv, u_eyeL, u_eyeTilt.x, u_eyeOpen.x);
+        col = applyDynamicEye(col, fullUv, u_eyeR, u_eyeTilt.y, u_eyeOpen.y);
+        if (col.a < 0.008) discard;
+      }
 
       if (u_isHead > 0.5 && mouthGapMask > 0.001) {
         vec3 deepCol = vec3(0.49, 0.20, 0.24);
@@ -187,8 +252,6 @@
     "irisL",
     "irisR",
     "headBase",
-    "eyelidL",
-    "eyelidR",
     "sideHairL",
     "sideHairR",
     "frontBangs",
@@ -202,8 +265,6 @@
     irisL: [4, 4],
     irisR: [4, 4],
     headBase: [10, 10],
-    eyelidL: [8, 6],
-    eyelidR: [8, 6],
     sideHairL: [6, 12],
     sideHairR: [6, 12],
     frontBangs: [10, 8],
@@ -310,6 +371,7 @@
 
       const uNames = [
         "u_tex", "u_box", "u_isHead", "u_mouth", "u_eyeL", "u_eyeR",
+        "u_eyeOpen", "u_eyeTilt", "u_lashCol", "u_modelSize",
         "u_blush", "u_moodSat", "u_moodBright", "u_tint", "u_tintMix", "u_opacity",
       ];
       this.glU = {};
@@ -617,6 +679,12 @@
       gl.uniform4f(U.u_mouth, pv.mouth[0], pv.mouth[1], pv.mouth[2], mouthOpen);
       gl.uniform4f(U.u_eyeL, pv.eyeL[0], pv.eyeL[1], pv.eyeL[2], pv.eyeL[3]);
       gl.uniform4f(U.u_eyeR, pv.eyeR[0], pv.eyeR[1], pv.eyeR[2], pv.eyeR[3]);
+      gl.uniform2f(U.u_eyeOpen, eyeLOpen, eyeROpen);
+      const tilt = pv.eyeTilt || [0.04, 0.03];
+      gl.uniform2f(U.u_eyeTilt, tilt[0], tilt[1]);
+      const lashC = pv.lashColor || [0.275, 0.196, 0.220];
+      gl.uniform3f(U.u_lashCol, lashC[0], lashC[1], lashC[2]);
+      gl.uniform2f(U.u_modelSize, mw, mh);
       gl.uniform1f(U.u_blush, blush);
 
       // Render all 12 Z-ordered layers using Painter's Algorithm!
@@ -704,23 +772,6 @@
               const dyFace = (baseY - pv.headCenter[1]) / 0.09;
               const faceCore = Math.exp(-(dxFace * dxFace + dyFace * dyFace) * 1.15);
               [x, y] = applyHeadTransform(baseX, baseY, 0.72 + 0.36 * faceCore, 0.72 + 0.30 * faceCore);
-            } else if (key === "eyelidL" || key === "eyelidR") {
-              // Authentic Cubism Eyelid Mesh: artist's OWN upper eyelash bends & sweeps smoothly DOWN over eye hole!
-              const isL = (key === "eyelidL");
-              const eyeOpen = isL ? eyeLOpen : eyeROpen;
-              const closeAmt = clamp(1.0 - eyeOpen, 0.0, 1.0);
-              const eyeInfo = isL ? pv.eyeL : pv.eyeR;
-              const eyeH = eyeInfo[3] * 2.0; // exact full eye opening height
-              // Arch flattening: center of lash drops slightly more than corners so open arch -> soft closed curve!
-              const cxNorm = (u - 0.5) * 2.0; // -1..1 across eyelid width
-              const centerArch = Math.max(0.0, 1.0 - cxNorm * cxNorm * 0.85);
-              // Top rows of eyelid sheet (v=0) stay anchored cleanly below eyebrow; bottom lash edge (v=1) sweeps down!
-              const dropFactor = smoothstep(0.08, 0.95, v);
-              const dropY = closeAmt * eyeH * (0.96 + 0.22 * centerArch) * dropFactor;
-              const dxF = (eyeInfo[0] - pv.headCenter[0]) / 0.10;
-              const dyF = (eyeInfo[1] - pv.headCenter[1]) / 0.09;
-              const fc = Math.exp(-(dxF * dxF + dyF * dyF) * 1.15);
-              [x, y] = applyHeadTransform(baseX, baseY + dropY, 0.72 + 0.36 * fc, 0.72 + 0.30 * fc);
             } else if (key === "sideHairL" || key === "sideHairR") {
               // Independent Foreground Side Braids & Cheek Locks (pinned at temples v=0, pendulum sway at tips v=1!)
               const isL = (key === "sideHairL");
@@ -750,12 +801,7 @@
 
         gl.uniform4f(U.u_box, bx0, by0, bx1, by1);
         gl.uniform1f(U.u_isHead, key === "headBase" ? 1.0 : 0.0);
-        // Slightly fade eyelid top sheet opacity when fully open (eyeOpen == 1) so original forehead is 100% crisp,
-        // and solidify smoothly to 1.0 as soon as blinking begins!
-        let layerOp = 1.0;
-        if (key === "eyelidL") layerOp = smoothstep(0.0, 0.22, 1.0 - eyeLOpen);
-        else if (key === "eyelidR") layerOp = smoothstep(0.0, 0.22, 1.0 - eyeROpen);
-        gl.uniform1f(U.u_opacity, layerOp);
+        gl.uniform1f(U.u_opacity, 1.0);
 
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, rec.tex);

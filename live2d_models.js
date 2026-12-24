@@ -1,8 +1,8 @@
-/* Authentic Multi-Layer Live2D v5.0 Model Manifests */
+/* Authentic Multi-Layer Live2D v5.1 Model Manifests (Zero-Drift Dynamic Eyelid Mask!) */
 window.ASVALON_LIVE2D_MODELS = {
   "serania": {
     "id": "serania",
-    "version": "5.0-multilayer",
+    "version": "5.1-dynamic-eyelid",
     "size": [
       864,
       1152
@@ -17,16 +17,25 @@ window.ASVALON_LIVE2D_MODELS = {
         0.22
       ],
       "eyeL": [
-        0.488,
+        0.487,
         0.226,
-        0.03,
-        0.013
+        0.027,
+        0.011
       ],
       "eyeR": [
-        0.588,
+        0.586,
         0.233,
-        0.026,
-        0.012
+        0.023,
+        0.011
+      ],
+      "eyeTilt": [
+        0.04,
+        0.03
+      ],
+      "lashColor": [
+        0.275,
+        0.196,
+        0.22
       ],
       "mouth": [
         0.506,
@@ -76,46 +85,46 @@ window.ASVALON_LIVE2D_MODELS = {
       "scleraL": {
         "file": "assets/portraits/l2d_model/serania/04_sclera_L.png",
         "box": [
-          0.44676,
+          0.44792,
           0.2066,
-          0.52778,
-          0.24653
+          0.52662,
+          0.24566
         ],
-        "w": 70,
-        "h": 46
+        "w": 68,
+        "h": 45
       },
       "scleraR": {
         "file": "assets/portraits/l2d_model/serania/04_sclera_R.png",
         "box": [
-          0.55093,
+          0.55208,
           0.21354,
-          0.625,
-          0.25347
+          0.62153,
+          0.2526
         ],
-        "w": 64,
-        "h": 46
+        "w": 60,
+        "h": 45
       },
       "irisL": {
         "file": "assets/portraits/l2d_model/serania/05_iris_L.png",
         "box": [
           0.46181,
-          0.20573,
+          0.20486,
           0.51736,
-          0.2474
+          0.24826
         ],
         "w": 48,
-        "h": 48
+        "h": 50
       },
       "irisR": {
         "file": "assets/portraits/l2d_model/serania/05_iris_R.png",
         "box": [
           0.55787,
-          0.21441,
-          0.6088,
-          0.25434
+          0.21354,
+          0.60995,
+          0.25521
         ],
-        "w": 44,
-        "h": 46
+        "w": 45,
+        "h": 48
       },
       "headBase": {
         "file": "assets/portraits/l2d_model/serania/03_head_base.png",
@@ -127,28 +136,6 @@ window.ASVALON_LIVE2D_MODELS = {
         ],
         "w": 223,
         "h": 205
-      },
-      "eyelidL": {
-        "file": "assets/portraits/l2d_model/serania/06_eyelid_L.png",
-        "box": [
-          0.44329,
-          0.1849,
-          0.53125,
-          0.23438
-        ],
-        "w": 76,
-        "h": 57
-      },
-      "eyelidR": {
-        "file": "assets/portraits/l2d_model/serania/06_eyelid_R.png",
-        "box": [
-          0.54861,
-          0.19184,
-          0.62731,
-          0.24219
-        ],
-        "w": 68,
-        "h": 58
       },
       "sideHairL": {
         "file": "assets/portraits/l2d_model/serania/07_side_hair_L.png",
